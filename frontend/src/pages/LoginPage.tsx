@@ -3,14 +3,74 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { authApi } from '../api/auth.api';
 import type { UserRole } from '../types';
-import { Bot, ShieldCheck, UserCheck, Briefcase, User, LogIn, KeyRound, Mail, CheckCircle2, Loader2 } from 'lucide-react';
+import {
+  DEMO_ACCOUNTS,
+  getDefaultRouteForRole,
+  getDemoAccountByRole,
+  isDemoModeEnabled,
+} from '../utils/demo-mode';
+import {
+  Bot,
+  ShieldCheck,
+  UserCheck,
+  Briefcase,
+  User,
+  LogIn,
+  KeyRound,
+  Mail,
+  CheckCircle2,
+  Loader2,
+} from 'lucide-react';
+
+const ROLE_ICON: Record<UserRole, React.ComponentType<{ className?: string }>> = {
+  SUPERADMIN: ShieldCheck,
+  HR: Briefcase,
+  MANAGER: UserCheck,
+  EMPLOYEE: User,
+};
+
+const TONE_STYLES: Record<
+  'rose' | 'blue' | 'amber' | 'emerald',
+  {
+    buttonHover: string;
+    iconBg: string;
+    titleHover: string;
+    arrowText: string;
+  }
+> = {
+  rose: {
+    buttonHover: 'hover:border-rose-400 hover:bg-rose-50/40',
+    iconBg: 'bg-rose-100 text-rose-600',
+    titleHover: 'group-hover:text-rose-600',
+    arrowText: 'text-rose-600',
+  },
+  blue: {
+    buttonHover: 'hover:border-blue-400 hover:bg-blue-50/40',
+    iconBg: 'bg-blue-100 text-blue-600',
+    titleHover: 'group-hover:text-blue-600',
+    arrowText: 'text-blue-600',
+  },
+  amber: {
+    buttonHover: 'hover:border-amber-400 hover:bg-amber-50/40',
+    iconBg: 'bg-amber-100 text-amber-600',
+    titleHover: 'group-hover:text-amber-600',
+    arrowText: 'text-amber-600',
+  },
+  emerald: {
+    buttonHover: 'hover:border-emerald-400 hover:bg-emerald-50/40',
+    iconBg: 'bg-emerald-100 text-emerald-600',
+    titleHover: 'group-hover:text-emerald-600',
+    arrowText: 'text-emerald-600',
+  },
+};
 
 export const LoginPage: React.FC = () => {
   const { user, setAuthSession, logout, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+  const demoMode = isDemoModeEnabled();
 
-  const [email, setEmail] = useState('superadmin@company.com');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState(demoMode ? 'superadmin@company.com' : '');
+  const [password, setPassword] = useState(demoMode ? 'admin123' : '');
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
@@ -20,13 +80,7 @@ export const LoginPage: React.FC = () => {
     try {
       const res = await authApi.login({ email: targetEmail, password: targetPass });
       setAuthSession(res.user, res.accessToken);
-      if (res.user.role === 'EMPLOYEE') {
-        navigate('/employee/workspace');
-      } else if (res.user.role === 'SUPERADMIN') {
-        navigate('/admin/settings');
-      } else {
-        navigate('/admin/recruitment');
-      }
+      navigate(getDefaultRouteForRole(res.user.role));
     } catch (err: any) {
       setErrorMessage(err.message || 'Email hoặc mật khẩu không chính xác.');
     } finally {
@@ -35,27 +89,20 @@ export const LoginPage: React.FC = () => {
   };
 
   const handleRoleQuickFill = (role: UserRole) => {
-    let targetEmail = 'superadmin@company.com';
-    const targetPass = 'admin123';
-
-    if (role === 'SUPERADMIN') targetEmail = 'superadmin@company.com';
-    else if (role === 'HR') targetEmail = 'hr@company.com';
-    else if (role === 'MANAGER') targetEmail = 'manager@company.com';
-    else if (role === 'EMPLOYEE') targetEmail = 'employee@company.com';
-
-    setEmail(targetEmail);
-    setPassword(targetPass);
-    executeLogin(targetEmail, targetPass);
+    const account = getDemoAccountByRole(role);
+    setEmail(account.email);
+    setPassword(account.password);
+    void executeLogin(account.email, account.password);
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    executeLogin(email, password);
+    void executeLogin(email, password);
   };
 
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-      <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 shadow-sm">
+      <div className="max-w-md w-full bg-white rounded-xl border border-slate-200 p-8 shadow-sm">
         {/* Logo & Tiêu đề */}
         <div className="text-center mb-6">
           <div className="w-12 h-12 bg-blue-600 text-white rounded-xl flex items-center justify-center mx-auto mb-3 shadow-sm">
@@ -77,20 +124,19 @@ export const LoginPage: React.FC = () => {
               Đang đăng nhập: {user.fullName}
             </div>
             <div className="text-[11px] text-emerald-700 mb-3">
-              Vai trò: <span className="font-bold underline">{user.role}</span> ({user.jobTitle || 'Cán bộ nhân viên'})
+              Vai trò: <span className="font-bold underline">{user.role}</span> (
+              {user.jobTitle || 'Cán bộ nhân viên'})
             </div>
             <div className="flex gap-2">
               <button
-                onClick={() => {
-                  if (user.role === 'EMPLOYEE') navigate('/employee/workspace');
-                  else if (user.role === 'SUPERADMIN') navigate('/admin/settings');
-                  else navigate('/admin/recruitment');
-                }}
+                type="button"
+                onClick={() => navigate(getDefaultRouteForRole(user.role))}
                 className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2 rounded-lg transition-colors text-center shadow-sm"
               >
                 Vào Hệ Thống &rarr;
               </button>
               <button
+                type="button"
                 onClick={logout}
                 className="px-3 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold py-2 rounded-lg transition-colors"
               >
@@ -105,22 +151,6 @@ export const LoginPage: React.FC = () => {
           {errorMessage && (
             <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl font-medium">
               {errorMessage}
-              {errorMessage.includes('phong tỏa') && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await authApi.unblockIp('127.0.0.1');
-                      setErrorMessage('Đã mở khóa IP [127.0.0.1]. Bạn có thể đăng nhập lại.');
-                    } catch (e: any) {
-                      setErrorMessage('Lỗi khi mở khóa: ' + (e.message || 'Không thể kết nối Backend'));
-                    }
-                  }}
-                  className="mt-2 w-full py-1.5 px-3 bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-semibold rounded-lg transition block text-center"
-                >
-                  Mở khóa IP cho phiên này
-                </button>
-              )}
             </div>
           )}
 
@@ -177,99 +207,60 @@ export const LoginPage: React.FC = () => {
           </button>
         </form>
 
-        <div className="relative my-6">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-slate-200"></div>
-          </div>
-          <div className="relative flex justify-center text-xs">
-            <span className="bg-white px-3 text-slate-400 font-medium text-xs">
-              Hoặc chọn tài khoản theo vai trò (RBAC)
-            </span>
-          </div>
-        </div>
-
-        {/* 4 Thẻ Đăng Nhập Nhanh Cho Demo & Test Phân Quyền */}
-        <div className="space-y-2.5">
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={() => handleRoleQuickFill('SUPERADMIN')}
-            className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:border-rose-400 hover:bg-rose-50/40 transition-colors text-left group disabled:opacity-50"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center">
-                <ShieldCheck className="w-4 h-4" />
+        {/* 4 Nút Đăng Nhập Nhanh Cho Chế Độ Demo (chỉ hiển thị khi VITE_DEMO_MODE=true) */}
+        {demoMode && (
+          <>
+            <div className="relative my-6">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-slate-200"></div>
               </div>
-              <div>
-                <span className="text-xs font-semibold text-slate-900 block group-hover:text-rose-600">
-                  SuperAdmin (IT Ops)
+              <div className="relative flex justify-center text-xs">
+                <span className="bg-white px-3 text-slate-500 font-medium text-xs">
+                  Chế độ Demo — Chọn nhanh 4 vai trò (RBAC)
                 </span>
-                <span className="text-[10px] text-slate-500 block">Quản trị RBAC, cấu hình API Key</span>
               </div>
             </div>
-            <span className="text-xs text-rose-600 font-bold opacity-0 group-hover:opacity-100 transition-opacity">Vào &rarr;</span>
-          </button>
 
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={() => handleRoleQuickFill('HR')}
-            className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 transition-colors text-left group disabled:opacity-50"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center">
-                <Briefcase className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-xs font-semibold text-slate-900 block group-hover:text-blue-600">
-                  HR (Talent Acquisition)
-                </span>
-                <span className="text-[10px] text-slate-500 block">Đăng Job AI, ATS Kanban, 1-Click Hire</span>
-              </div>
+            <div className="space-y-2.5" data-testid="demo-role-quick-login">
+              {DEMO_ACCOUNTS.map((account) => {
+                const Icon = ROLE_ICON[account.role];
+                const tone = TONE_STYLES[account.tone];
+                return (
+                  <button
+                    key={account.role}
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => handleRoleQuickFill(account.role)}
+                    className={`w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 ${tone.buttonHover} transition-colors text-left group disabled:opacity-50`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className={`w-8 h-8 shrink-0 rounded-lg ${tone.iconBg} flex items-center justify-center`}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <span
+                          className={`text-xs font-semibold text-slate-900 block truncate ${tone.titleHover}`}
+                        >
+                          {account.label}
+                        </span>
+                        <span className="text-[10px] text-slate-500 block truncate">
+                          {account.email} • {account.description}
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-xs ${tone.arrowText} font-bold shrink-0 ml-2 opacity-0 group-hover:opacity-100 transition-opacity`}
+                    >
+                      Vào &rarr;
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-            <span className="text-xs text-blue-600 font-bold opacity-0 group-hover:opacity-100 transition-opacity">Vào &rarr;</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={() => handleRoleQuickFill('MANAGER')}
-            className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:border-amber-400 hover:bg-amber-50/40 transition-colors text-left group disabled:opacity-50"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center">
-                <UserCheck className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-xs font-semibold text-slate-900 block group-hover:text-amber-600">
-                  Manager (Trưởng Phòng Tech)
-                </span>
-                <span className="text-[10px] text-slate-500 block">Chấm điểm PV Kỹ thuật, Team Mood</span>
-              </div>
-            </div>
-            <span className="text-xs text-amber-600 font-bold opacity-0 group-hover:opacity-100 transition-opacity">Vào &rarr;</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={() => handleRoleQuickFill('EMPLOYEE')}
-            className="w-full flex items-center justify-between p-3 rounded-lg border border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/40 transition-colors text-left group disabled:opacity-50"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center">
-                <User className="w-4 h-4" />
-              </div>
-              <div>
-                <span className="text-xs font-semibold text-slate-900 block group-hover:text-emerald-600">
-                  Employee (Nhân Viên Mới)
-                </span>
-                <span className="text-[10px] text-slate-500 block">Checklist 30 ngày, Copilot RAG, Đào tạo AI</span>
-              </div>
-            </div>
-            <span className="text-xs text-emerald-600 font-bold opacity-0 group-hover:opacity-100 transition-opacity">Vào &rarr;</span>
-          </button>
-        </div>
+          </>
+        )}
       </div>
     </div>
   );

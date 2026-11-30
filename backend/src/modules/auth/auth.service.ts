@@ -39,27 +39,12 @@ export class AuthService {
   ) {}
 
   async validateUser(email: string, pass: string): Promise<User | null> {
-    const emailAliases: Record<string, string> = {
-      'admin@company.com': 'superadmin@company.com',
-      'manager@company.com': 'vutranpoh@gmail.com',
-      'employee@company.com': 'dattrandn@gmail.com',
-    };
-
     const normalizedEmail = email.trim().toLowerCase();
-    const lookupEmail = emailAliases[normalizedEmail] || normalizedEmail;
 
-    let user = await this.userRepository.findOne({
-      where: { email: lookupEmail },
+    const user = await this.userRepository.findOne({
+      where: { email: normalizedEmail },
       relations: ['department'],
     });
-
-    // Fallback sang email ban đầu nếu alias không tồn tại trong CSDL
-    if (!user && lookupEmail !== normalizedEmail) {
-      user = await this.userRepository.findOne({
-        where: { email: normalizedEmail },
-        relations: ['department'],
-      });
-    }
 
     // Phải kiểm tra null TRƯỚC khi đọc isActive
     if (!user) {
@@ -348,11 +333,14 @@ export class AuthService {
 
     await this.securityStateRepository.save(record);
 
+    const resolvedEmail =
+      email?.trim().toLowerCase() || process.env.ADMIN_ALERT_EMAIL || 'unknown';
+
     return {
       success: true,
       message: `Đã tạm khóa địa chỉ IP [${cleanIp}] trong ${safeMinutes} phút.`,
       ip: cleanIp,
-      email: email || 'quocthangngo2006@gmail.com',
+      email: resolvedEmail,
       failedAttempts: failedAttempts || 5,
       banMinutes: safeMinutes,
       banUntil,

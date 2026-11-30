@@ -22,6 +22,7 @@ import {
   EmployeeMood,
   AuditLog,
   Offer,
+  LoginSecurityState,
 } from './entities';
 import { AiModule } from './modules/core/ai/ai.module';
 import { AutomationModule } from './modules/core/automation/automation.module';
@@ -76,6 +77,7 @@ import { PerformanceReviewSchedule } from './modules/training/performance-review
           EmployeeMood,
           AuditLog,
           Offer,
+          LoginSecurityState,
         ],
         synchronize: true, // Tự động đồng bộ cấu trúc các bảng khi khởi động (Môi trường Dev)
         logging: ['error', 'warn'],

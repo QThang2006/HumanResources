@@ -1,8 +1,29 @@
-import { Controller, Post, Body, Get, UseGuards, BadRequestException, Ip, Headers } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Body,
+  Get,
+  UseGuards,
+  BadRequestException,
+  Headers,
+  Req,
+  Res,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { AutomationSecretGuard } from '../../common/guards/automation-secret.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { UserRole } from '../../entities/user.entity';
 import { LoginDto } from './dto/login.dto';
+import {
+  buildDeviceCookieHeader,
+  extractClientIp,
+  generateDeviceId,
+  parseDeviceIdFromCookie,
+} from './login-security';
 
 @Controller('auth')
 export class AuthController {
@@ -11,13 +32,23 @@ export class AuthController {
   @Post('login')
   async login(
     @Body() body: LoginDto,
-    @Ip() clientIp: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
     @Headers('user-agent') userAgent: string,
   ) {
     if (!body.email || !body.password) {
       throw new BadRequestException('Vui lòng nhập đầy đủ email và mật khẩu.');
     }
-    return this.authService.login(body.email, body.password, clientIp, userAgent);
+
+    const clientIp = extractClientIp(req);
+    let deviceId = parseDeviceIdFromCookie(req?.headers?.cookie);
+    if (!deviceId) {
+      deviceId = generateDeviceId();
+      const secureCookie = process.env.COOKIE_SECURE === 'true';
+      res.setHeader('Set-Cookie', buildDeviceCookieHeader(deviceId, secureCookie));
+    }
+
+    return this.authService.login(body.email, body.password, clientIp, userAgent, deviceId);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -41,7 +72,8 @@ export class AuthController {
     };
   }
 
-  // Endpoint tiếp nhận lệnh cấm IP từ n8n WF-01 Brute-force Defense
+  // Endpoint tiếp nhận lệnh cấm IP từ n8n WF-01 Brute-force Defense (bắt buộc x-automation-secret)
+  @UseGuards(AutomationSecretGuard)
   @Post('block-ip')
   blockIp(
     @Body()
@@ -67,7 +99,9 @@ export class AuthController {
     );
   }
 
-  // Endpoint mở khóa IP thủ công phục vụ kiểm thử và quản trị
+  // Endpoint mở khóa IP thủ công chỉ dành cho SUPERADMIN
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPERADMIN)
   @Post('unblock-ip')
   unblockIp(@Body() body: { ip: string }) {
     if (!body.ip) {

@@ -301,19 +301,48 @@ jobs:
           printf '%s\n' "${VPS_SSH_KEY}" | tr -d '\r' > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
 
-          echo "🚀 Mở 1 kết nối SSH duy nhất để truyền Docker Images & Deploy..."
-          cat /tmp/deploy-all.tar | ssh \
-            -i ~/.ssh/deploy_key \
-            -p "${VPS_PORT}" \
-            -o StrictHostKeyChecking=no \
-            -o ConnectTimeout=20 \
-            -o ServerAliveInterval=15 \
-            -o ServerAliveCountMax=20 \
-            "${VPS_USERNAME}@${VPS_HOST}" \
-            "set -euo pipefail
-             mkdir -p /var/www/HumanResources/deploy/nginx
-             tar -xf - --no-same-owner -C /var/www/HumanResources
-             mv /var/www/HumanResources/hr-images.tar.gz /tmp/hr-images.tar.gz
-             chmod +x /var/www/HumanResources/deploy/deploy-production.sh
-             DOCKER_USERNAME='${DOCKER_USERNAME}' IMAGE_TAG='${IMAGE_TAG}' IMAGES_ARCHIVE='/tmp/hr-images.tar.gz' \
-               bash /var/www/HumanResources/deploy/deploy-production.sh </dev/null"
+          IPS=$(getent ahostsv4 "${VPS_HOST}" | awk '{print $1}' | sort -u | shuf)
+          if [ -z "${IPS}" ]; then
+            IPS="${VPS_HOST}"
+          fi
+
+          DEPLOYED=0
+          for TARGET_IP in ${IPS}; do
+            echo "🚀 Mở 1 kết nối SSH duy nhất tới ${TARGET_IP}:${VPS_PORT} để truyền Docker Images & Deploy..."
+            set +e
+            ssh \
+              -i ~/.ssh/deploy_key \
+              -p "${VPS_PORT}" \
+              -o StrictHostKeyChecking=no \
+              -o UserKnownHostsFile=/dev/null \
+              -o BatchMode=yes \
+              -o ConnectTimeout=15 \
+              -o ServerAliveInterval=15 \
+              -o ServerAliveCountMax=20 \
+              "${VPS_USERNAME}@${TARGET_IP}" \
+              "set -euo pipefail
+               mkdir -p /var/www/HumanResources/deploy/nginx
+               tar -xf - --no-same-owner -C /var/www/HumanResources
+               mv /var/www/HumanResources/hr-images.tar.gz /tmp/hr-images.tar.gz
+               chmod +x /var/www/HumanResources/deploy/deploy-production.sh
+               DOCKER_USERNAME='${DOCKER_USERNAME}' IMAGE_TAG='${IMAGE_TAG}' IMAGES_ARCHIVE='/tmp/hr-images.tar.gz' \
+                 bash /var/www/HumanResources/deploy/deploy-production.sh </dev/null" < /tmp/deploy-all.tar
+            SSH_RC=$?
+            set -e
+
+            if [ "${SSH_RC}" -eq 0 ]; then
+              DEPLOYED=1
+              break
+            elif [ "${SSH_RC}" -ne 255 ]; then
+              echo "❌ Script deploy trên VPS báo lỗi thực sự (exit code ${SSH_RC}), dừng không thử lại."
+              exit "${SSH_RC}"
+            fi
+
+            echo "⚠️ Kết nối SSH tới ${TARGET_IP} bị rớt/timeout (code 255), chờ 5 giây rồi tự đổi sang IP tiếp theo..."
+            sleep 5
+          done
+
+          if [ "${DEPLOYED}" -ne 1 ]; then
+            echo "❌ Đã thử hết tất cả IP của ${VPS_HOST} nhưng không thể kết nối SSH!"
+            exit 1
+          fi

@@ -67,6 +67,7 @@ export class UsersController {
         phone?: string;
         jobTitle?: string;
         departmentId?: number;
+        managerId?: number | null;
         role: UserRole;
       },
   ) {
@@ -84,6 +85,7 @@ export class UsersController {
       @Body()
       body: {
         departmentId?: number;
+        managerId?: number | null;
         jobTitle?: string;
         role?: UserRole;
         isActive?: boolean;

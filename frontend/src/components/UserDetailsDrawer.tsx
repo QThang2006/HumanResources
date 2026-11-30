@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertCircle, ArrowLeft, Loader2, Lock, ShieldCheck, Trash2, X } from 'lucide-react';
 import { Badge } from './common';
-import { USER_ROLE_BADGES, USER_ROLE_HELP, USER_ROLE_LABELS, userDepartmentName, userInitials } from './user-management';
+import { USER_ROLE_BADGES, USER_ROLE_HELP, USER_ROLE_LABELS, userDepartmentName, userInitials, availableManagers, defaultManagerId, managerDraftPatch } from './user-management';
 import type { ManagedUser, UserAccountUpdate, UserDepartment } from './user-management';
 import type { UserRole } from '../types';
 import './user-management.css';
@@ -10,6 +10,7 @@ interface Props {
   user: ManagedUser;
   currentUserId: number;
   departments: UserDepartment[];
+  users?: ManagedUser[];
   busy: boolean;
   error: string;
   onClose: () => void;
@@ -17,7 +18,7 @@ interface Props {
   onDelete: () => void;
 }
 
-export function UserDetailsDrawer({ user, currentUserId, departments, busy, error, onClose, onSave, onDelete }: Props) {
+export function UserDetailsDrawer({ user, currentUserId, departments, users = [], busy, error, onClose, onSave, onDelete }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
   const [departmentId, setDepartmentId] = useState(String(user.department?.id ?? user.departmentId ?? ''));
@@ -28,8 +29,14 @@ export function UserDetailsDrawer({ user, currentUserId, departments, busy, erro
   const [deleteName, setDeleteName] = useState('');
   const [validationError, setValidationError] = useState('');
   const [tab, setTab] = useState<'profile' | 'access'>('profile');
+  const [managerChoice, setManagerChoice] = useState(user.managerId == null ? 'NONE' : String(user.managerId));
+  const managerOptions = availableManagers(users, user.id);
+  const defaultHeadId = defaultManagerId(departmentId, departments, users, user.id);
+  const headDepartments = departments.filter(department => department.managerId === user.id);
+  const roleRank = { SUPERADMIN: 0, HR: 1, MANAGER: 2, EMPLOYEE: 3 };
+  const clearsHead = headDepartments.length > 0 && (!isActive || roleRank[role] > roleRank[user.role]);
   const readOnly = user.id === 1 || user.id === currentUserId;
-  const changes: UserAccountUpdate = {};
+  const changes: UserAccountUpdate = managerDraftPatch(managerChoice, user, departmentId, departments, users);
   if (departmentId !== String(user.department?.id ?? user.departmentId ?? '')) changes.departmentId = Number(departmentId);
   if (jobTitle.trim() !== (user.jobTitle || '')) changes.jobTitle = jobTitle.trim();
   if (role !== user.role) changes.role = role;
@@ -59,6 +66,7 @@ export function UserDetailsDrawer({ user, currentUserId, departments, busy, erro
     event.preventDefault();
     if (busy || readOnly || !dirty) return;
     if (changes.departmentId !== undefined && !departments.some(dept => dept.id === changes.departmentId)) return setValidationError('Vui lòng chọn phòng ban hợp lệ.');
+    if (changes.managerId != null && !managerOptions.some(person => person.id === changes.managerId)) return setValidationError('Quản lý trực tiếp không còn hợp lệ. Hãy chọn lại.');
     if (jobTitle.trim().length > 100) return setValidationError('Chức danh không được vượt quá 100 ký tự.');
     setValidationError('');
     if (changes.role !== undefined || changes.isActive !== undefined) setStep('confirm');
@@ -94,8 +102,17 @@ export function UserDetailsDrawer({ user, currentUserId, departments, busy, erro
           </div>
           <div role="tabpanel" id="user-detail-panel" aria-labelledby={tab === 'profile' ? 'user-profile-tab' : 'user-access-tab'}>
             {tab === 'profile' ? <div className="tv4-user-fields">
-              <label>Phòng ban<select disabled={readOnly || busy} value={departmentId} onChange={event => setDepartmentId(event.target.value)}><option value="" disabled>Chưa phân phòng</option>{departments.map(dept => <option key={dept.id} value={dept.id}>{dept.name}</option>)}</select></label>
+              <label>Phòng ban<select disabled={readOnly || busy} value={departmentId} onChange={event => { setDepartmentId(event.target.value); setManagerChoice('AUTO'); }}><option value="" disabled>Chưa phân phòng</option>{departments.map(dept => <option key={dept.id} value={dept.id}>{dept.name}</option>)}</select></label>
               <label>Chức danh<input disabled={readOnly || busy} maxLength={100} value={jobTitle} onChange={event => setJobTitle(event.target.value)} placeholder="Nhập chức danh" /></label>
+              <label>Quản lý trực tiếp<select disabled={readOnly || busy} value={managerChoice} onChange={event => setManagerChoice(event.target.value)} aria-describedby="user-manager-help">
+                <option value="AUTO">Tự động theo trưởng phòng</option>
+                <option value="NONE">Không có quản lý trực tiếp</option>
+                {user.managerId != null && !managerOptions.some(person => person.id === user.managerId) && <option value={user.managerId} disabled>{users.find(person => person.id === user.managerId)?.fullName || `#${user.managerId}`} · Không còn đủ điều kiện</option>}
+                {managerOptions.map(person => <option key={person.id} value={person.id}>{person.fullName} · {USER_ROLE_LABELS[person.role]}</option>)}
+              </select></label>
+              <p id="user-manager-help" className="tv4-user-help">{managerChoice === 'AUTO'
+                ? `Trưởng phòng hiện tại: ${users.find(person => person.id === defaultHeadId)?.fullName || 'Chưa có người phụ trách đang hoạt động'}.`
+                : 'Chỉ chọn người đang hoạt động. Khi đổi phòng ban, mặc định lấy trưởng phòng mới; bạn có thể chọn người khác.'}</p>
               <p className="tv4-user-help">Phòng ban và chức danh mô tả vị trí công việc, không tự cấp quyền truy cập.</p>
               <dl className="tv4-user-facts"><div><dt>Họ và tên</dt><dd>{user.fullName}</dd></div><div><dt>Email đăng nhập</dt><dd>{user.email}</dd></div>{user.phone && <div><dt>Điện thoại</dt><dd>{user.phone}</dd></div>}</dl>
             </div> : <div className="tv4-user-fields">
@@ -107,7 +124,8 @@ export function UserDetailsDrawer({ user, currentUserId, departments, busy, erro
             </div>}
           </div>
         </>}
-        {step === 'confirm' && <div className="tv4-user-confirm"><h4 id="user-action-title" tabIndex={-1}>Xác nhận thay đổi tài khoản</h4><p>Kiểm tra các thay đổi của <strong>{user.fullName}</strong> trước khi lưu.</p><dl className="tv4-user-facts">{changes.departmentId !== undefined && <div><dt>Phòng ban</dt><dd>{userDepartmentName(user)} → {departments.find(dept => dept.id === changes.departmentId)?.name}</dd></div>}{changes.jobTitle !== undefined && <div><dt>Chức danh</dt><dd>{user.jobTitle || 'Chưa cập nhật'} → {changes.jobTitle || 'Chưa cập nhật'}</dd></div>}{changes.role !== undefined && <div><dt>Vai trò</dt><dd>{USER_ROLE_LABELS[user.role]} → {USER_ROLE_LABELS[role]}</dd></div>}{changes.isActive !== undefined && <div><dt>Trạng thái</dt><dd>{isActive ? 'Kích hoạt lại tài khoản' : 'Vô hiệu hóa tài khoản'}</dd></div>}</dl><p className="tv4-user-note">{changes.isActive === false ? 'Tài khoản sẽ bị chặn truy cập từ yêu cầu tiếp theo. Hồ sơ và lịch sử vẫn được giữ nguyên.' : 'Quyền mới được backend áp dụng từ yêu cầu tiếp theo. Người dùng có thể cần đăng nhập lại để giao diện hiển thị vai trò mới.'}</p></div>}
+        {step === 'confirm' && <div className="tv4-user-confirm"><h4 id="user-action-title" tabIndex={-1}>Xác nhận thay đổi tài khoản</h4><p>Kiểm tra các thay đổi của <strong>{user.fullName}</strong> trước khi lưu.</p><dl className="tv4-user-facts">{changes.departmentId !== undefined && <div><dt>Phòng ban</dt><dd>{userDepartmentName(user)} → {departments.find(dept => dept.id === changes.departmentId)?.name}</dd></div>}{'managerId' in changes && <div><dt>Quản lý trực tiếp</dt><dd>{users.find(person => person.id === user.managerId)?.fullName || 'Chưa có'} → {users.find(person => person.id === changes.managerId)?.fullName || 'Không có'}</dd></div>}{changes.jobTitle !== undefined && <div><dt>Chức danh</dt><dd>{user.jobTitle || 'Chưa cập nhật'} → {changes.jobTitle || 'Chưa cập nhật'}</dd></div>}{changes.role !== undefined && <div><dt>Vai trò</dt><dd>{USER_ROLE_LABELS[user.role]} → {USER_ROLE_LABELS[role]}</dd></div>}{changes.isActive !== undefined && <div><dt>Trạng thái</dt><dd>{isActive ? 'Kích hoạt lại tài khoản' : 'Vô hiệu hóa tài khoản'}</dd></div>}</dl><p className="tv4-user-note">{changes.isActive === false ? 'Tài khoản sẽ bị chặn truy cập từ yêu cầu tiếp theo. Hồ sơ và lịch sử vẫn được giữ nguyên.' : 'Quyền mới được backend áp dụng từ yêu cầu tiếp theo. Người dùng có thể cần đăng nhập lại để giao diện hiển thị vai trò mới.'}</p></div>}
+        {step === 'confirm' && clearsHead && <p className="tv4-user-note"><AlertCircle size={18} aria-hidden="true" />Hệ thống sẽ gỡ người này khỏi vị trí trưởng phòng: {headDepartments.map(department => department.name).join(', ')}. Cần bố trí người tiếp nhận.</p>}
         {step === 'delete' && <div className="tv4-user-confirm"><h4 id="user-action-title" tabIndex={-1}>Xóa vĩnh viễn tài khoản?</h4><p>Hành động này không thể hoàn tác. Hệ thống sẽ từ chối xóa nếu tài khoản còn dữ liệu liên quan.</p><label className="tv4-user-fields">Nhập họ tên để xác nhận<input autoComplete="off" disabled={busy} value={deleteName} onChange={event => setDeleteName(event.target.value)} placeholder={user.fullName} /></label></div>}
         {step === 'discard' && <div className="tv4-user-confirm"><h4 id="user-action-title" tabIndex={-1}>Bỏ các thay đổi chưa lưu?</h4><p>Thông tin bạn vừa chỉnh sửa chưa được cập nhật vào hệ thống.</p></div>}
         {step !== 'discard' && (validationError || error) && <p ref={errorRef} tabIndex={-1} role="alert" className="tv4-user-error"><AlertCircle size={18} aria-hidden="true" />{validationError || error}</p>}

@@ -1,8 +1,25 @@
-import { Controller, Post, Body, Get, UseGuards, BadRequestException, Ip, Headers } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Body,
+  Get,
+  UseGuards,
+  BadRequestException,
+  Headers,
+  Req,
+  Res,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { LoginDto } from './dto/login.dto';
+import {
+  buildDeviceCookieHeader,
+  extractClientIp,
+  generateDeviceId,
+  parseDeviceIdFromCookie,
+} from './login-security';
 
 @Controller('auth')
 export class AuthController {
@@ -11,13 +28,23 @@ export class AuthController {
   @Post('login')
   async login(
     @Body() body: LoginDto,
-    @Ip() clientIp: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
     @Headers('user-agent') userAgent: string,
   ) {
     if (!body.email || !body.password) {
       throw new BadRequestException('Vui lòng nhập đầy đủ email và mật khẩu.');
     }
-    return this.authService.login(body.email, body.password, clientIp, userAgent);
+
+    const clientIp = extractClientIp(req);
+    let deviceId = parseDeviceIdFromCookie(req?.headers?.cookie);
+    if (!deviceId) {
+      deviceId = generateDeviceId();
+      const secureCookie = process.env.COOKIE_SECURE === 'true';
+      res.setHeader('Set-Cookie', buildDeviceCookieHeader(deviceId, secureCookie));
+    }
+
+    return this.authService.login(body.email, body.password, clientIp, userAgent, deviceId);
   }
 
   @UseGuards(JwtAuthGuard)

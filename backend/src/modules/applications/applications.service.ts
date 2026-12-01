@@ -4,6 +4,8 @@ import { Offer, OfferStatus } from '../../entities/offer.entity';
 import { randomBytes, randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { OnboardingTask, TaskCategory } from '../../entities/onboarding-task.entity';
+import { TrainingCourse, TrainingCourseType } from '../../entities/training-course.entity';
+import { EmployeeTraining, TrainingStatus } from '../../entities/employee-training.entity';
 import {
   BadRequestException,
   ConflictException,
@@ -42,6 +44,8 @@ import {
 } from '../jobs/recruitment.dto';
 import { N8nService } from '../core/automation/n8n.service';
 import { isJobDeadlineExpired, normalizeJobDeadline } from '../jobs/job-deadline';
+import { getVietnamDateParts, shiftVietnamDateKey } from '../onboarding/vietnam-time';
+import { parseTrainingDueDate } from '../training/training-due-date';
 import { CvStorageService } from './cv-storage.service';
 import { deliveryView, InterviewDeliveryService } from './interview-delivery.service';
 import { InterviewDelivery } from './interview-delivery.entity';
@@ -60,6 +64,20 @@ function buildTrackingUrl(config: ConfigService | undefined, trackingCode: strin
     typeof config?.get === 'function' ? config.get<string>('PUBLIC_WEB_BASE_URL') || '' : '';
   const baseUrl = rawBase.trim().replace(/\/+$/, '');
   return /^https?:\/\//i.test(baseUrl) ? `${baseUrl}/track/${trackingCode}` : `/track/${trackingCode}`;
+}
+
+export function resolveHireJoinAndDueDates(
+  offerStartDate?: string | Date | null,
+  now: Date = new Date(),
+): { joinedDate: Date; joinedDateKey: string; mandatoryDueAt: Date } {
+  const normalizedOfferDate = normalizeJobDeadline(offerStartDate);
+  const joinedDateKey = normalizedOfferDate || getVietnamDateParts(now).dateKey;
+  // Use UTC noon so MySQL DATE serialization resolves to the exact same calendar day
+  // regardless of host timezone (UTC-11 through UTC+11, including Asia/Ho_Chi_Minh).
+  const joinedDate = new Date(`${joinedDateKey}T12:00:00.000Z`);
+  const dueDateKey = shiftVietnamDateKey(joinedDateKey, 30);
+  const mandatoryDueAt = parseTrainingDueDate(dueDateKey);
+  return { joinedDate, joinedDateKey, mandatoryDueAt };
 }
 
 function formatVietnamDateTime(date: Date): string {
@@ -900,6 +918,7 @@ export class ApplicationsService {
         email: string;
         fullName: string;
         onboardingTasksCount: number;
+        mandatoryCoursesAssignedCount: number;
         jobAutoClosed: boolean;
         jobStatus: JobStatus;
         hiredCount: number;
@@ -926,6 +945,9 @@ export class ApplicationsService {
               'Hồ sơ đã nhận việc nhưng thiếu tài khoản nhân viên. Cần HR kiểm tra.',
             );
           const count = await manager.getRepository(OnboardingTask).countBy({ userId: user.id });
+          const mandatoryCoursesAssignedCount = await manager
+            .getRepository(EmployeeTraining)
+            .countBy({ userId: user.id });
           const currentJob = await manager.getRepository(Job).findOneBy({ id: app.jobId });
           const hiredCount = await manager.getRepository(Application).countBy({
             jobId: app.jobId,
@@ -940,6 +962,7 @@ export class ApplicationsService {
               email: user.email,
               fullName: user.fullName,
               onboardingTasksCount: count,
+              mandatoryCoursesAssignedCount,
               jobAutoClosed: false,
               jobStatus: currentJob?.status ?? JobStatus.OPEN,
               hiredCount,
@@ -985,6 +1008,8 @@ export class ApplicationsService {
           );
         const tempPassword = randomBytes(24).toString('base64url');
         const passwordHash = await bcrypt.hash(tempPassword, 10);
+        const { joinedDate, mandatoryDueAt } = resolveHireJoinAndDueDates(issuedOffer?.startDate);
+        const managerId = department?.managerId ?? null;
         const user = await manager.getRepository(User).save(
           manager.getRepository(User).create({
             fullName: app.candidateName,
@@ -993,6 +1018,8 @@ export class ApplicationsService {
             passwordHash,
             role: UserRole.EMPLOYEE,
             departmentId: job.departmentId,
+            managerId,
+            joinedDate,
             jobTitle: job.title.slice(0, 100),
             isActive: true,
           }),
@@ -1046,6 +1073,28 @@ export class ApplicationsService {
               manager.getRepository(OnboardingTask).create(task),
             ),
           );
+        const mandatoryCourses = await manager.getRepository(TrainingCourse).find({
+          where: {
+            type: TrainingCourseType.MANDATORY,
+            isArchived: false,
+          },
+        });
+        let mandatoryCoursesAssignedCount = 0;
+        if (mandatoryCourses.length > 0) {
+          const trainingRepo = manager.getRepository(EmployeeTraining);
+          const mandatoryAssignments = mandatoryCourses.map((course) =>
+            trainingRepo.create({
+              userId: user.id,
+              courseId: course.id,
+              progressPercent: 0,
+              assignedByAi: false,
+              status: TrainingStatus.ASSIGNED,
+              dueAt: mandatoryDueAt,
+            }),
+          );
+          await trainingRepo.save(mandatoryAssignments);
+          mandatoryCoursesAssignedCount = mandatoryAssignments.length;
+        }
         app.status = ApplicationStatus.HIRED;
         app.hiredUserId = user.id;
         app.updatedAt = nextRevision(app.updatedAt);
@@ -1084,6 +1133,7 @@ export class ApplicationsService {
             email: user.email,
             fullName: user.fullName,
             onboardingTasksCount: defaultOnboardingTasks.length,
+            mandatoryCoursesAssignedCount,
             jobAutoClosed,
             jobStatus: job.status,
             hiredCount,

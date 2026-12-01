@@ -114,6 +114,7 @@ test(
         assert.equal(receipt.success, true);
         assert.equal(receipt.alreadyHired, false);
         assert.equal(receipt.onboardingTasksCount, 5);
+        assert.equal(receipt.mandatoryCoursesAssignedCount, 0);
         assert.equal(receipt.welcomeEmailStatus, 'DISPATCHED_UNVERIFIED');
         assert.equal(receipt.jobAutoClosed, false);
         assert.equal(receipt.jobStatus, 'OPEN');
@@ -129,6 +130,7 @@ test(
             'email',
             'fullName',
             'onboardingTasksCount',
+            'mandatoryCoursesAssignedCount',
             'welcomeEmailStatus',
             'jobAutoClosed',
             'jobStatus',
@@ -142,6 +144,8 @@ test(
         const user = await db.getRepository(e.User).findOneByOrFail({ id: receipt.hiredUserId });
         assert.equal(user.role, 'EMPLOYEE');
         assert.equal(user.departmentId, job.departmentId);
+        assert.equal(user.managerId, h.departments[0].managerId ?? null);
+        assert.ok(user.joinedDate, 'joinedDate must be populated on hire');
         assert.equal(user.jobTitle, job.title);
         assert.equal(user.email, app.candidateEmail);
         const notification = h.automation.hireCalls.find((payload) => payload.userId === user.id);
@@ -315,5 +319,101 @@ test(
         'OFFERED',
       );
     });
+    await t.test(
+      'SCRUM-22: assigns department managerId, offer startDate as joinedDate, and active MANDATORY courses with 30-day dueAt',
+      async () => {
+        await db.getRepository(e.Department).update(h.departments[0].id, {
+          managerId: h.users.manager.id,
+        });
+        const [activeMandatory1, activeMandatory2] = await db.getRepository(e.TrainingCourse).save([
+          {
+            title: 'An toàn thông tin bắt buộc',
+            description: 'Mandatory security training',
+            type: 'MANDATORY',
+            skillsProvided: ['Security'],
+            durationHours: 2,
+            isArchived: false,
+          },
+          {
+            title: 'Văn hóa doanh nghiệp bắt buộc',
+            description: 'Mandatory onboarding culture',
+            type: 'MANDATORY',
+            skillsProvided: ['Culture'],
+            durationHours: 1,
+            isArchived: false,
+          },
+          {
+            title: 'Khóa học bắt buộc cũ đã lưu trữ',
+            description: 'Archived mandatory course',
+            type: 'MANDATORY',
+            skillsProvided: ['Legacy'],
+            durationHours: 1,
+            isArchived: true,
+          },
+          {
+            title: 'Kỹ năng thuyết trình tự chọn',
+            description: 'Soft skill elective',
+            type: 'SOFT_SKILL',
+            skillsProvided: ['Presentation'],
+            durationHours: 3,
+            isArchived: false,
+          },
+        ]);
+
+        const app = await candidate({ status: 'OFFERED' });
+        await db.getRepository(e.Offer).save({
+          applicationId: app.id,
+          candidateEmail: app.candidateEmail,
+          candidateName: app.candidateName,
+          jobTitle: job.title,
+          salary: '30 triệu VND',
+          startDate: '2026-12-01',
+          expiresAt: new Date('2026-12-10T00:00:00Z'),
+          version: 1,
+          status: 'ACCEPTED',
+          tokenHash: 'a'.repeat(64),
+        });
+
+        const res = await hire(app);
+        assert.equal(res.status, 201);
+        assert.equal(res.data.mandatoryCoursesAssignedCount, 2);
+
+        const hiredUser = await db.getRepository(e.User).findOneByOrFail({
+          id: res.data.hiredUserId,
+        });
+        assert.equal(hiredUser.departmentId, h.departments[0].id);
+        assert.equal(hiredUser.managerId, h.users.manager.id);
+        const joinedKey =
+          typeof hiredUser.joinedDate === 'string'
+            ? hiredUser.joinedDate.slice(0, 10)
+            : new Date(hiredUser.joinedDate).toISOString().slice(0, 10);
+        assert.equal(joinedKey, '2026-12-01');
+
+        const trainings = await db
+          .getRepository(e.EmployeeTraining)
+          .findBy({ userId: hiredUser.id });
+        assert.equal(trainings.length, 2);
+        assert.deepEqual(
+          trainings.map((row) => row.courseId).sort((a, b) => a - b),
+          [activeMandatory1.id, activeMandatory2.id].sort((a, b) => a - b),
+        );
+        for (const row of trainings) {
+          assert.equal(row.status, 'ASSIGNED');
+          assert.equal(row.progressPercent, 0);
+          assert.equal(row.assignedByAi, false);
+          assert.equal(new Date(row.dueAt).toISOString(), '2026-12-31T16:59:59.000Z');
+        }
+
+        // Idempotent replay preserves mandatoryCoursesAssignedCount without duplicating rows
+        const replay = await hire(app);
+        assert.equal(replay.status, 201);
+        assert.equal(replay.data.alreadyHired, true);
+        assert.equal(replay.data.mandatoryCoursesAssignedCount, 2);
+        assert.equal(
+          await db.getRepository(e.EmployeeTraining).countBy({ userId: hiredUser.id }),
+          2,
+        );
+      },
+    );
   },
 );

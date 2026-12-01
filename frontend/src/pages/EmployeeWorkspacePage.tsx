@@ -5,6 +5,7 @@ import { ManagerTeamMoodWidget } from '../features/team-mood/ManagerTeamMoodWidg
 import { ManagerTeamOnboardingWidget } from '../features/team-onboarding/ManagerTeamOnboardingWidget';
 import type { EmployeeMood, OnboardingTask, TaskCategory } from '../types';
 import { EmployeeTrainingsWidget } from '../components/EmployeeTrainingsWidget';
+import { EmployeeKpiHistory } from '../components/EmployeeKpiHistory';
 import {
   Sun,
   CloudSun,
@@ -1239,6 +1240,7 @@ export const EmployeeWorkspacePage: React.FC = () => {
 
                 {/* ── 3. KHÓA HỌC & PHÁT TRIỂN NĂNG LỰC ── */}
                 <EmployeeTrainingsWidget />
+                <EmployeeKpiHistory />
               </div>
 
               {/* ══════════════════════════════════════════════════════ */}

@@ -13,6 +13,12 @@ import { ReviewCalendarService, UpdateReviewCalendar } from './review-calendar.s
 export class PerformanceReviewController {
   constructor(private readonly performanceReviewService: PerformanceReviewService, private readonly calendarService: ReviewCalendarService) {}
 
+  @Get('my')
+  @Roles(UserRole.EMPLOYEE)
+  getMyReviews(@CurrentUser('id') userId: number) {
+    return this.performanceReviewService.getMyReviews(userId);
+  }
+
   @Get('calendar/:period')
   @Roles(UserRole.HR, UserRole.SUPERADMIN, UserRole.MANAGER)
   getCalendar(@CurrentUser('id') viewerId: number, @Param('period') period: string) {

@@ -763,8 +763,9 @@ export function CandidateDetail({
                   <Alert>
                     <p className="font-semibold">Xác nhận tuyển {candidate.candidateName}?</p>
                     <p className="mt-2">
-                      Hệ thống sẽ tạo tài khoản nhân viên và 5 nhiệm vụ onboarding, rồi chuyển hồ sơ
-                      sang Đã nhận việc.
+                      Hệ thống sẽ tạo tài khoản nhân viên (tự gán Quản lý trực tiếp và ngày nhận
+                      việc), 5 nhiệm vụ onboarding cùng các khóa học bắt buộc (hạn 30 ngày), rồi
+                      chuyển hồ sơ sang Đã nhận việc.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button
@@ -799,6 +800,11 @@ export function CandidateDetail({
                                 true,
                               );
                             }
+                            const mandatoryCoursesNotice =
+                              typeof result.mandatoryCoursesAssignedCount === 'number' &&
+                              result.mandatoryCoursesAssignedCount > 0
+                                ? ` · ${result.mandatoryCoursesAssignedCount} khóa học bắt buộc (hạn 30 ngày).`
+                                : '';
                             return (
                               (result.alreadyHired
                                 ? 'Hồ sơ đã nhận việc trước đó.'
@@ -808,6 +814,7 @@ export function CandidateDetail({
                               ' · ' +
                               result.onboardingTasksCount +
                               ' nhiệm vụ onboarding.' +
+                              mandatoryCoursesNotice +
                               emailNotice +
                               autoCloseNotice
                             );

@@ -150,6 +150,7 @@ export interface HireReceipt {
   hiredUserId: number;
   alreadyHired: boolean;
   onboardingTasksCount: number;
+  mandatoryCoursesAssignedCount?: number;
   welcomeEmailStatus: 'DISPATCHED_UNVERIFIED' | 'FAILED' | 'NOT_RETRIED';
   email: string;
   fullName: string;

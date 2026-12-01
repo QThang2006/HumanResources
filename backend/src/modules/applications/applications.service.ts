@@ -4,6 +4,8 @@ import { Offer, OfferStatus } from '../../entities/offer.entity';
 import { randomBytes, randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { OnboardingTask, TaskCategory } from '../../entities/onboarding-task.entity';
+import { TrainingCourse, TrainingCourseType } from '../../entities/training-course.entity';
+import { EmployeeTraining, TrainingStatus } from '../../entities/employee-training.entity';
 import {
   BadRequestException,
   ConflictException,
@@ -42,12 +44,41 @@ import {
 } from '../jobs/recruitment.dto';
 import { N8nService } from '../core/automation/n8n.service';
 import { isJobDeadlineExpired, normalizeJobDeadline } from '../jobs/job-deadline';
+import { getVietnamDateParts, shiftVietnamDateKey } from '../onboarding/vietnam-time';
+import { parseTrainingDueDate } from '../training/training-due-date';
 import { CvStorageService } from './cv-storage.service';
 import { deliveryView, InterviewDeliveryService } from './interview-delivery.service';
 import { InterviewDelivery } from './interview-delivery.entity';
 import { ConfigService } from '@nestjs/config';
 
 const INTERVIEW_CONFLICT_WINDOW_MS = 45 * 60 * 1000;
+const TRACKING_CODE_PATTERN = /^[A-Z0-9-]{6,32}$/;
+
+function generateTrackingCode(): string {
+  return `APP-${randomBytes(6).toString('hex').toUpperCase()}`;
+}
+
+function buildTrackingUrl(config: ConfigService | undefined, trackingCode: string | null): string | null {
+  if (!trackingCode) return null;
+  const rawBase =
+    typeof config?.get === 'function' ? config.get<string>('PUBLIC_WEB_BASE_URL') || '' : '';
+  const baseUrl = rawBase.trim().replace(/\/+$/, '');
+  return /^https?:\/\//i.test(baseUrl) ? `${baseUrl}/track/${trackingCode}` : `/track/${trackingCode}`;
+}
+
+export function resolveHireJoinAndDueDates(
+  offerStartDate?: string | Date | null,
+  now: Date = new Date(),
+): { joinedDate: Date; joinedDateKey: string; mandatoryDueAt: Date } {
+  const normalizedOfferDate = normalizeJobDeadline(offerStartDate);
+  const joinedDateKey = normalizedOfferDate || getVietnamDateParts(now).dateKey;
+  // Use UTC noon so MySQL DATE serialization resolves to the exact same calendar day
+  // regardless of host timezone (UTC-11 through UTC+11, including Asia/Ho_Chi_Minh).
+  const joinedDate = new Date(`${joinedDateKey}T12:00:00.000Z`);
+  const dueDateKey = shiftVietnamDateKey(joinedDateKey, 30);
+  const mandatoryDueAt = parseTrainingDueDate(dueDateKey);
+  return { joinedDate, joinedDateKey, mandatoryDueAt };
+}
 
 function formatVietnamDateTime(date: Date): string {
   return new Intl.DateTimeFormat('vi-VN', {
@@ -87,6 +118,8 @@ export function applicationView(row: Application) {
     candidatePhone: row.candidatePhone,
     intakeChannel: row.intakeChannel,
     acknowledgementStatus: row.acknowledgementStatus,
+    trackingCode: row.trackingCode || null,
+    rejectionReason: row.rejectionReason || null,
     status: row.status,
     matchScore: row.matchScore === null ? null : Number(row.matchScore),
     aiSummary: row.aiSummary,
@@ -321,12 +354,14 @@ export class ApplicationsService {
           throw new ConflictException('Vị trí vừa đóng tuyển dụng.');
         if (isJobDeadlineExpired(lockedJob.deadline))
           throw new ConflictException('Vị trí tuyển dụng đã hết hạn nộp hồ sơ.');
+        const trackingCode = generateTrackingCode();
         return manager.getRepository(Application).save(
           manager.getRepository(Application).create({
             ...input,
             ...(intake ? { intakeKey: intake.key, intakeChannel: intake.channel, acknowledgementStatus: 'CLAIMED' }
               : { acknowledgementStatus: 'PENDING' }),
             candidateEmail: input.candidateEmail.trim().toLowerCase(),
+            trackingCode,
             cvFileUrl: key,
             rawCvText,
             status: ApplicationStatus.APPLIED,
@@ -340,8 +375,14 @@ export class ApplicationsService {
       // Receipt delivery never delays AI work or turns a committed application into an error.
       // dispatch() absorbs network failures; the worker retries unclaimed PENDING receipts.
       if (!intake) void this.acknowledgements.dispatch(app.id);
+      const trackingCode = app.trackingCode || null;
+      const trackingPath = trackingCode ? `/track/${trackingCode}` : null;
+      const trackingUrl = buildTrackingUrl(this.config, trackingCode);
       return {
         applicationId: app.id,
+        trackingCode,
+        trackingPath,
+        trackingUrl,
         submittedAt: app.createdAt,
         message: 'Hồ sơ đã được lưu. HR sẽ xem xét CV của bạn.',
         warning: rawCvText
@@ -356,9 +397,47 @@ export class ApplicationsService {
     }
   }
 
+  async trackByCode(rawCode: string) {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!TRACKING_CODE_PATTERN.test(code)) {
+      throw new NotFoundException('Không tìm thấy hồ sơ với mã tra cứu này.');
+    }
+    const app = await this.applications.findOne({
+      where: { trackingCode: code },
+      relations: ['job', 'job.department', 'interviews'],
+    });
+    if (!app) {
+      throw new NotFoundException('Không tìm thấy hồ sơ với mã tra cứu này.');
+    }
+    const pendingInterviews = (app.interviews || [])
+      .filter((item) => item.result === InterviewResult.PENDING && item.scheduledAt)
+      .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime());
+    const upcomingInterview =
+      app.status === ApplicationStatus.INTERVIEWING && pendingInterviews.length > 0
+        ? {
+            round: pendingInterviews[0].round,
+            scheduledAt: pendingInterviews[0].scheduledAt,
+          }
+        : null;
+
+    // Strictly allowlisted public payload: never leak AI scores, internal notes,
+    // rejection reasons, interview feedback, CV text, or candidate contact PII.
+    return {
+      trackingCode: app.trackingCode,
+      candidateName: app.candidateName,
+      jobTitle: app.job?.title || '',
+      departmentName: app.job?.department?.name || '',
+      location: app.job?.location || null,
+      status: app.status,
+      submittedAt: app.createdAt,
+      updatedAt: app.updatedAt,
+      upcomingInterview,
+    };
+  }
+
   async status(id: number, input: StateInput, actor: Actor) {
     assertOperator(actor);
-    await this.db.transaction(async (manager) => {
+    const rejectionNotification = await this.db.transaction(async (manager) => {
       const app = await this.locked(manager, id, actor);
       if (app.status !== input.expectedStatus)
         throw new ConflictException('Hồ sơ đã đổi trạng thái. Hãy tải lại.');
@@ -370,11 +449,53 @@ export class ApplicationsService {
         if (latest?.result !== InterviewResult.PASSED)
           throw new ConflictException('Vòng phỏng vấn mới nhất chưa đạt.');
       }
+      if (input.status === ApplicationStatus.REJECTED) {
+        app.rejectionReason = input.rejectionReason?.trim() || null;
+      }
       app.status = input.status;
       app.updatedAt = nextRevision(app.updatedAt);
       await manager.getRepository(Application).save(app);
+
+      if (input.status === ApplicationStatus.REJECTED && input.sendRejectionEmail) {
+        const job = await manager.getRepository(Job).findOne({
+          where: { id: app.jobId },
+          relations: ['department'],
+        });
+        const sender =
+          typeof this.config?.get === 'function'
+            ? this.config.get<string>('MAIL_FROM') || this.config.get<string>('GMAIL_USER')
+            : undefined;
+        return {
+          applicationId: app.id,
+          candidateName: app.candidateName,
+          candidateEmail: app.candidateEmail,
+          jobTitle: job?.title || '',
+          departmentName: job?.department?.name || '',
+          rejectionReason: app.rejectionReason || null,
+          trackingCode: app.trackingCode || null,
+          trackingUrl: buildTrackingUrl(this.config, app.trackingCode || null),
+          ...(sender ? { fromEmail: sender } : {}),
+        };
+      }
+      return null;
     });
-    return this.detail(id, actor);
+
+    const detail = await this.detail(id, actor);
+    if (input.status !== ApplicationStatus.REJECTED) {
+      return detail;
+    }
+
+    let rejectionEmailStatus: 'DISPATCHED_UNVERIFIED' | 'FAILED' | 'SKIPPED' = 'SKIPPED';
+    if (rejectionNotification) {
+      try {
+        const accepted = await this.n8n.triggerApplicationRejected(rejectionNotification);
+        rejectionEmailStatus = accepted ? 'DISPATCHED_UNVERIFIED' : 'FAILED';
+      } catch {
+        rejectionEmailStatus = 'FAILED';
+        this.logger.warn(`Không gửi được webhook thư từ chối cho hồ sơ #${id}.`);
+      }
+    }
+    return { ...detail, rejectionEmailStatus };
   }
 
   async score(id: number, actor: Actor) {
@@ -797,6 +918,7 @@ export class ApplicationsService {
         email: string;
         fullName: string;
         onboardingTasksCount: number;
+        mandatoryCoursesAssignedCount: number;
         jobAutoClosed: boolean;
         jobStatus: JobStatus;
         hiredCount: number;
@@ -823,6 +945,9 @@ export class ApplicationsService {
               'Hồ sơ đã nhận việc nhưng thiếu tài khoản nhân viên. Cần HR kiểm tra.',
             );
           const count = await manager.getRepository(OnboardingTask).countBy({ userId: user.id });
+          const mandatoryCoursesAssignedCount = await manager
+            .getRepository(EmployeeTraining)
+            .countBy({ userId: user.id });
           const currentJob = await manager.getRepository(Job).findOneBy({ id: app.jobId });
           const hiredCount = await manager.getRepository(Application).countBy({
             jobId: app.jobId,
@@ -837,6 +962,7 @@ export class ApplicationsService {
               email: user.email,
               fullName: user.fullName,
               onboardingTasksCount: count,
+              mandatoryCoursesAssignedCount,
               jobAutoClosed: false,
               jobStatus: currentJob?.status ?? JobStatus.OPEN,
               hiredCount,
@@ -882,6 +1008,8 @@ export class ApplicationsService {
           );
         const tempPassword = randomBytes(24).toString('base64url');
         const passwordHash = await bcrypt.hash(tempPassword, 10);
+        const { joinedDate, mandatoryDueAt } = resolveHireJoinAndDueDates(issuedOffer?.startDate);
+        const managerId = department?.managerId ?? null;
         const user = await manager.getRepository(User).save(
           manager.getRepository(User).create({
             fullName: app.candidateName,
@@ -890,6 +1018,8 @@ export class ApplicationsService {
             passwordHash,
             role: UserRole.EMPLOYEE,
             departmentId: job.departmentId,
+            managerId,
+            joinedDate,
             jobTitle: job.title.slice(0, 100),
             isActive: true,
           }),
@@ -943,6 +1073,28 @@ export class ApplicationsService {
               manager.getRepository(OnboardingTask).create(task),
             ),
           );
+        const mandatoryCourses = await manager.getRepository(TrainingCourse).find({
+          where: {
+            type: TrainingCourseType.MANDATORY,
+            isArchived: false,
+          },
+        });
+        let mandatoryCoursesAssignedCount = 0;
+        if (mandatoryCourses.length > 0) {
+          const trainingRepo = manager.getRepository(EmployeeTraining);
+          const mandatoryAssignments = mandatoryCourses.map((course) =>
+            trainingRepo.create({
+              userId: user.id,
+              courseId: course.id,
+              progressPercent: 0,
+              assignedByAi: false,
+              status: TrainingStatus.ASSIGNED,
+              dueAt: mandatoryDueAt,
+            }),
+          );
+          await trainingRepo.save(mandatoryAssignments);
+          mandatoryCoursesAssignedCount = mandatoryAssignments.length;
+        }
         app.status = ApplicationStatus.HIRED;
         app.hiredUserId = user.id;
         app.updatedAt = nextRevision(app.updatedAt);
@@ -981,6 +1133,7 @@ export class ApplicationsService {
             email: user.email,
             fullName: user.fullName,
             onboardingTasksCount: defaultOnboardingTasks.length,
+            mandatoryCoursesAssignedCount,
             jobAutoClosed,
             jobStatus: job.status,
             hiredCount,

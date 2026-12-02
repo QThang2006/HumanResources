@@ -52,6 +52,11 @@ export class OffboardingController {
     return this.offboardingService.finalize(id);
   }
 
+  @Patch(':id/handover')
+  confirmHandover(@Param('id', ParseIntPipe) id: number, @Body() body: Record<string, unknown>) {
+    return this.offboardingService.confirmHandover(id, body);
+  }
+
   @Post(':id/retry')
   retry(@Param('id', ParseIntPipe) id: number) {
     return this.offboardingService.retry(id);

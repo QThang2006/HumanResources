@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle2, Clock3, LockKeyhole, RefreshCw, X } from 'lucide-react';
-import type { OffboardingCase } from '../api/offboarding.api';
+import type { OffboardingCase, OffboardingHandoverInput } from '../api/offboarding.api';
+import { OffboardingHandoverChecklist } from './OffboardingHandoverChecklist';
 import { offboardingStatusLabels, vietnamToday } from './offboarding';
 
 interface Props {
@@ -15,10 +16,11 @@ interface Props {
   onConfirmRetry: () => void;
   onCancelCase?: () => Promise<void>;
   onFinalizeCase?: () => Promise<void>;
+  onConfirmHandover?: (input: OffboardingHandoverInput) => Promise<void>;
 }
 const channels = [['itNotified', 'IT'], ['financeNotified', 'Kế toán'], ['employeeNotified', 'Nhân viên'], ['telegramNotified', 'Telegram']] as const;
 const date = (value: string) => value && Number.isFinite(new Date(value).getTime()) ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short' }).format(new Date(value)) : '—';
-export function OffboardingDetailsDrawer({ record, departmentName, busy, confirmingRetry, onClose, onRequestRetry, onCancelRetry, onConfirmRetry, onCancelCase, onFinalizeCase }: Props) {
+export function OffboardingDetailsDrawer({ record, departmentName, busy, confirmingRetry, onClose, onRequestRetry, onCancelRetry, onConfirmRetry, onCancelCase, onFinalizeCase, onConfirmHandover }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const headerClose = useRef<HTMLButtonElement>(null);
@@ -78,6 +80,7 @@ export function OffboardingDetailsDrawer({ record, departmentName, busy, confirm
       {record.finalizedAt && <p>Đã khóa tài khoản lúc {date(record.finalizedAt)}.</p>}
       <h4 className="tv4-off-section-title">Thông tin hồ sơ</h4>
       <dl><div><dt>Ngày làm việc cuối</dt><dd>{record.lastWorkingDate.split('-').reverse().join('/')}</dd></div><div><dt>Người duyệt</dt><dd>{record.approvedBy.fullName || `#${record.approvedBy.id}`}</dd></div><div><dt>Email tài khoản</dt><dd>{record.employee.email || 'Chưa có'}</dd></div><div><dt>Email nhận thông báo</dt><dd>{record.personalEmail || 'Chưa cung cấp'}</dd></div><div><dt>Ngày duyệt</dt><dd>{date(record.approvedAt)}</dd></div><div><dt>Cập nhật gần nhất</dt><dd>{date(record.updatedAt)}</dd></div><div className="tv4-off-wide"><dt>Lý do thôi việc</dt><dd>{record.reason || 'Không có ghi chú'}</dd></div><div className="tv4-off-wide"><dt>Tài sản bàn giao</dt><dd>{record.assetNotes || 'Không có ghi chú'}</dd></div><div className="tv4-off-wide"><dt>Khảo sát</dt><dd>{record.exitSurveyUrl && /^https?:\/\//i.test(record.exitSurveyUrl) ? <a href={record.exitSurveyUrl} target="_blank" rel="noreferrer">Mở khảo sát thôi việc</a> : 'Chưa có đường dẫn trong hồ sơ'}</dd></div></dl>
+      <OffboardingHandoverChecklist key={record.id} record={record} busy={busy} onSave={onConfirmHandover} />
       <h4 className="tv4-off-section-title">Kết quả thông báo</h4><ul className="tv4-off-deliveries">{channels.map(([key, label]) => <li key={key}>{record.delivery[key] ? <CheckCircle2 size={19} className="is-delivered" aria-hidden="true" /> : <Clock3 size={19} aria-hidden="true" />}<div><strong>{label}</strong><span>{record.delivery[key] ? 'Đã ghi nhận gửi thành công' : 'Chưa có xác nhận'}</span></div></li>)}</ul>
       <p className="tv4-off-note">Trạng thái thông báo không thay thế xác nhận bàn giao, thu hồi quyền truy cập hoặc quyết toán.</p>
       {confirmingRetry && retryable && <div className="tv4-off-confirm" role="group" aria-label="Xác nhận xử lý lại"><p>Yêu cầu xử lý lại các kênh chưa có xác nhận? Hãy bảo đảm đợt xử lý trước đã kết thúc để hạn chế gửi trùng.</p><button type="button" className="tv4-user-button" disabled={busy} onClick={onCancelRetry}>Quay lại</button><button type="button" className="tv4-user-button is-primary" disabled={busy} onClick={onConfirmRetry}>{busy ? 'Đang yêu cầu…' : 'Xác nhận xử lý lại'}</button></div>}

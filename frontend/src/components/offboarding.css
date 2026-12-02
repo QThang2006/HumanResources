@@ -87,3 +87,20 @@
 .tv4-off-drawer .tv4-user-button.is-danger:hover { background:#9f1239; border-color:#9f1239; }
 .tv4-off-drawer :is(button,a):focus-visible { outline:2px solid var(--tv4-accent,#2563eb); outline-offset:3px; }
 .tv4-off-drawer button { min-height:44px; }
+.tv4-off-handover { margin-top:24px; padding-top:24px; border-top:1px solid var(--tv4-border,#e2e8f0); }
+.tv4-off-handover-heading { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; }
+.tv4-off-handover-heading h4 { font-size:14px; }
+.tv4-off-handover-heading > span { font-size:13px; font-weight:600; color:var(--tv4-accent,#2563eb); font-variant-numeric:tabular-nums; }
+.tv4-off-handover progress { display:block; width:100%; height:6px; margin-top:12px; border:0; border-radius:4px; overflow:hidden; background:var(--tv4-subtle,#f1f5f9); accent-color:var(--tv4-accent,#2563eb); }
+.tv4-off-handover progress::-webkit-progress-bar { background:var(--tv4-subtle,#f1f5f9); }
+.tv4-off-handover progress::-webkit-progress-value { background:var(--tv4-accent,#2563eb); }
+.tv4-off-handover progress::-moz-progress-bar { background:var(--tv4-accent,#2563eb); }
+.tv4-off-handover fieldset { margin:12px 0 0; padding:0; border:0; min-width:0; }
+.tv4-off-handover label { display:flex; align-items:flex-start; gap:12px; min-height:52px; padding:14px 0; border-bottom:1px solid var(--tv4-border,#e2e8f0); cursor:pointer; }
+.tv4-off-handover input { width:18px; height:18px; margin-top:2px; flex-shrink:0; accent-color:var(--tv4-accent,#2563eb); }
+.tv4-off-handover input:focus-visible { outline:2px solid var(--tv4-accent,#2563eb); outline-offset:3px; }
+.tv4-off-handover label strong { font-size:13px; font-weight:600; line-height:1.6; }
+.tv4-off-handover label small { display:block; margin-top:4px; color:var(--tv4-muted,#52627a); font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+.tv4-off-handover .is-confirmed small { color:#047857; }
+.tv4-off-handover fieldset:disabled label,.tv4-off-handover .is-confirmed { cursor:default; }
+.tv4-off-handover-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:10px; margin-top:16px; }

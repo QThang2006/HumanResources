@@ -5,7 +5,7 @@ import {
     ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository } from 'typeorm';
+import { EntityManager, QueryFailedError, Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { User, UserRole } from '../../entities/user.entity';
 import { Department } from '../../entities/department.entity';
@@ -29,6 +29,8 @@ export class UsersService {
         fullName: true,
         phone: true,
         jobTitle: true,
+        departmentId: true,
+        managerId: true,
         role: true,
         isActive: true,
         joinedDate: true,
@@ -58,6 +60,7 @@ export class UsersService {
             id: department.id,
             name: department.name,
             code: department.code,
+            managerId: department.managerId ?? null,
             description: department.description,
         }));
     }
@@ -109,6 +112,7 @@ export class UsersService {
         phone?: string;
         jobTitle?: string;
         departmentId?: number;
+        managerId?: number | null;
         role: UserRole;
     }) {
         if (data.role === UserRole.SUPERADMIN) {
@@ -163,64 +167,44 @@ export class UsersService {
             );
         }
 
-        if (data.departmentId !== undefined) {
-            const department = await this.deptRepository.findOne({
-                where: { id: data.departmentId },
-            });
-
-            if (!department) {
-                throw new NotFoundException(
-                    'Không tìm thấy phòng ban.',
-                );
-            }
+        if (data.departmentId !== undefined && (!Number.isSafeInteger(data.departmentId) || data.departmentId < 1)) {
+            throw new BadRequestException('Mã phòng ban không hợp lệ.');
         }
-
+        this.validateManagerId(data);
         const passwordHash = await bcrypt.hash(password, 10);
-
-        const user = this.userRepository.create({
-            fullName,
-            email,
-            passwordHash,
-            phone: data.phone?.trim() || undefined,
-            jobTitle: data.jobTitle?.trim() || undefined,
-            departmentId: data.departmentId,
-            role: data.role,
-            isActive: true,
-        });
-
-        const savedUser = await this.userRepository.save(user);
-
-        const createdUser = await this.userRepository.findOne({
-            where: { id: savedUser.id },
-            relations: ['department'],
-        });
-
+        let createdUser: User;
+        try {
+            createdUser = await this.userTransaction(async manager => {
+                const users = manager.getRepository(User);
+                const department = data.departmentId === undefined ? null : await this.departmentForUpdate(manager, data.departmentId);
+                const managerId = await this.resolveManager(manager, data, department);
+                const saved = await users.save(users.create({
+                    fullName, email, passwordHash,
+                    phone: data.phone?.trim() || undefined,
+                    jobTitle: data.jobTitle?.trim() || undefined,
+                    departmentId: department?.id ?? null,
+                    managerId, role: data.role, isActive: true,
+                }));
+                return users.findOne({ where: { id: saved.id }, relations: ['department'] });
+            });
+        } catch (error) {
+            if (error instanceof QueryFailedError && (error.driverError as { code?: string }).code === 'ER_DUP_ENTRY') {
+                throw new ConflictException('Email này đã được sử dụng.');
+            }
+            throw error;
+        }
         return {
             success: true,
-            message: `Đã tạo người dùng "${savedUser.fullName}" thành công.`,
-            user: {
-                id: createdUser!.id,
-                fullName: createdUser!.fullName,
-                email: createdUser!.email,
-                phone: createdUser!.phone,
-                jobTitle: createdUser!.jobTitle,
-                departmentId: createdUser!.departmentId,
-                department: createdUser!.department
-                    ? {
-                        id: createdUser!.department.id,
-                        name: createdUser!.department.name,
-                        description: createdUser!.department.description,
-                    }
-                    : undefined,
-                role: createdUser!.role,
-                isActive: createdUser!.isActive,
-            },
+            message: `Đã tạo người dùng "${createdUser.fullName}" thành công.`,
+            user: this.accountView(createdUser, true),
         };
     }
+
     async updateUser(
         userId: number,
         data: {
             departmentId?: number;
+            managerId?: number | null;
             jobTitle?: string;
             role?: UserRole;
             isActive?: boolean;
@@ -228,77 +212,108 @@ export class UsersService {
         currentUserId?: number,
     ) {
         validateUserAccountUpdate(data);
-        const user = await this.findById(userId);
-        if (userId === currentUserId && ((data.role !== undefined && data.role !== user.role) || (data.isActive !== undefined && data.isActive !== user.isActive))) {
-            throw new BadRequestException('Không thể tự đổi quyền hoặc trạng thái tài khoản đang đăng nhập.');
-        }
-
-        if (data.departmentId !== undefined) {
-            const department = await this.deptRepository.findOne({
-                where: { id: data.departmentId },
-            });
-
-            if (!department) {
-                throw new NotFoundException('Không tìm thấy phòng ban.');
+        const updatedUser = await this.userTransaction(async manager => {
+            const users = manager.getRepository(User);
+            const user = await users.findOne({ where: { id: userId }, lock: { mode: 'pessimistic_write' } });
+            if (!user) throw new NotFoundException(`Không tìm thấy nhân sự có ID #${userId}`);
+            if (userId === currentUserId && ((data.role !== undefined && data.role !== user.role) || (data.isActive !== undefined && data.isActive !== user.isActive))) {
+                throw new BadRequestException('Không thể tự đổi quyền hoặc trạng thái tài khoản đang đăng nhập.');
             }
-
-            // findById() nạp sẵn quan hệ department. Nếu chỉ đổi khóa ngoại,
-            // TypeORM có thể dùng lại quan hệ cũ khi save() và ghi đè thay đổi.
-            // Cập nhật đồng thời cả khóa ngoại lẫn quan hệ để phòng ban được lưu
-            // nhất quán và vẫn đúng sau khi tải lại danh sách người dùng.
-            user.departmentId = department.id;
-            user.department = department;
-        }
-
-        if (data.jobTitle !== undefined) {
-            user.jobTitle = data.jobTitle.trim();
-        }
-
-        if (data.role !== undefined) {
             if (data.role === UserRole.SUPERADMIN && user.id !== 1) {
                 throw new BadRequestException('Hệ thống chỉ có một Super Admin. Không thể cấp vai trò này cho tài khoản khác.');
             }
-            if (user.id === 1 && data.role !== UserRole.SUPERADMIN) {
-                throw new BadRequestException(
-                    'Không thể thay đổi vai trò của tài khoản Quản trị viên gốc.',
-                );
+            if (user.id === 1 && data.role !== undefined && data.role !== UserRole.SUPERADMIN) {
+                throw new BadRequestException('Không thể thay đổi vai trò của tài khoản Quản trị viên gốc.');
             }
-
-            user.role = data.role;
-        }
-
-        if (data.isActive !== undefined) {
             if (user.id === 1 && data.isActive === false) {
-                throw new BadRequestException(
-                    'Không thể khóa tài khoản Quản trị viên gốc.',
-                );
+                throw new BadRequestException('Không thể khóa tài khoản Quản trị viên gốc.');
             }
-
-            user.isActive = data.isActive;
-        }
-
-        await this.userRepository.save(user);
-
-        const updatedUser = await this.userRepository.findOne({
-            where: { id: user.id },
-            relations: ['department'],
+            const departmentChanged = data.departmentId !== undefined && data.departmentId !== user.departmentId;
+            let department: Department | null = null;
+            if (data.departmentId !== undefined) {
+                department = await this.departmentForUpdate(manager, data.departmentId);
+                user.departmentId = department.id;
+                // Load only the scalar user under lock; no stale department relation may override its FK.
+            }
+            if (Object.prototype.hasOwnProperty.call(data, 'managerId') || departmentChanged) {
+                user.managerId = await this.resolveManager(manager, data, department, user.id);
+            }
+            const rank = { SUPERADMIN: 0, HR: 1, MANAGER: 2, EMPLOYEE: 3 };
+            const demoted = data.role !== undefined && rank[data.role] > rank[user.role];
+            if (data.isActive === false || demoted) {
+                await manager.getRepository(Department).update({ managerId: user.id }, { managerId: null });
+            }
+            if (data.jobTitle !== undefined) user.jobTitle = data.jobTitle.trim();
+            if (data.role !== undefined) user.role = data.role;
+            if (data.isActive !== undefined) user.isActive = data.isActive;
+            await users.save(user);
+            return users.findOne({ where: { id: user.id }, relations: ['department'] });
         });
-
         return {
             success: true,
-            message: `Đã cập nhật nhân sự "${user.fullName}" thành công.`,
-            user: {
-                id: updatedUser!.id,
-                fullName: updatedUser!.fullName,
-                email: updatedUser!.email,
-                departmentId: updatedUser!.departmentId,
-                department: updatedUser!.department?.name ?? null,
-                jobTitle: updatedUser!.jobTitle,
-                role: updatedUser!.role,
-                isActive: updatedUser!.isActive,
-            },
+            message: `Đã cập nhật nhân sự "${updatedUser.fullName}" thành công.`,
+            user: this.accountView(updatedUser),
         };
     }
+
+    private validateManagerId(data: { managerId?: number | null }) {
+        if (Object.prototype.hasOwnProperty.call(data, 'managerId') && data.managerId !== null &&
+            (!Number.isSafeInteger(data.managerId) || data.managerId < 1)) {
+            throw new BadRequestException('Mã quản lý trực tiếp không hợp lệ.');
+        }
+    }
+
+    private async departmentForUpdate(manager: EntityManager, id: number) {
+        const department = await manager.getRepository(Department).findOne({
+            where: { id }, lock: { mode: 'pessimistic_read' },
+        });
+        if (!department) throw new NotFoundException('Không tìm thấy phòng ban.');
+        return department;
+    }
+
+    private async resolveManager(manager: EntityManager, data: { managerId?: number | null }, department: Department | null, userId?: number) {
+        const explicit = Object.prototype.hasOwnProperty.call(data, 'managerId');
+        const managerId = explicit ? data.managerId : department?.managerId;
+        if (managerId == null) return null;
+        if (managerId === userId) {
+            if (explicit) throw new BadRequestException('Không thể chọn chính mình làm quản lý trực tiếp.');
+            return null;
+        }
+        const candidate = await manager.getRepository(User).findOne({
+            where: { id: managerId }, lock: { mode: 'pessimistic_read' },
+        });
+        // HR can lead a department in the existing group implementation; preserve that contract.
+        if (!candidate || !candidate.isActive || ![UserRole.MANAGER, UserRole.HR].includes(candidate.role)) {
+            if (!explicit) return null;
+            throw new BadRequestException('Quản lý trực tiếp phải là Manager hoặc HR đang hoạt động.');
+        }
+        return candidate.id;
+    }
+
+    private accountView(user: User, nestedDepartment = false) {
+        return {
+            id: user.id, fullName: user.fullName, email: user.email,
+            phone: user.phone, jobTitle: user.jobTitle,
+            departmentId: user.departmentId, managerId: user.managerId ?? null,
+            department: nestedDepartment
+                ? (user.department ? { id: user.department.id, name: user.department.name, description: user.department.description } : undefined)
+                : user.department?.name ?? null,
+            role: user.role, isActive: user.isActive,
+        };
+    }
+
+    private async userTransaction<T>(action: (manager: EntityManager) => Promise<T>): Promise<T> {
+        // Other modules appoint department heads while holding department locks first.
+        // Retry only a fully rolled-back deadlock, never an arbitrary failed write.
+        for (let attempt = 0; ; attempt++) {
+            try { return await this.userRepository.manager.transaction(action); }
+            catch (error) {
+                const code = error instanceof QueryFailedError ? (error.driverError as { code?: string }).code : undefined;
+                if (code !== 'ER_LOCK_DEADLOCK' || attempt >= 2) throw error;
+            }
+        }
+    }
+
     async deleteUser(userId: number, currentUserId: number) {
         if (userId === currentUserId) throw new BadRequestException('Bạn không thể tự xóa tài khoản đang đăng nhập.');
         if (userId === 1) throw new BadRequestException('Không thể xóa tài khoản Quản trị viên gốc.');
@@ -332,36 +347,7 @@ export class UsersService {
     }
   // Đây chính là hàm SuperAdmin thay đổi Role của nhân sự
   async updateRole(userId: number, newRole: UserRole, currentUserId?: number) {
-    validateUserAccountUpdate({ role: newRole });
-    const user = await this.findById(userId);
-
-    if (newRole === UserRole.SUPERADMIN && user.id !== 1) {
-      throw new BadRequestException('Hệ thống chỉ có một Super Admin. Không thể cấp vai trò này cho tài khoản khác.');
-    }
-
-    if (userId === currentUserId && newRole !== user.role) {
-      throw new BadRequestException('Không thể tự đổi quyền tài khoản đang đăng nhập.');
-    }
-
-    // Không cho phép hạ quyền tài khoản SuperAdmin gốc nếu là ID 1
-    if (user.id === 1 && newRole !== UserRole.SUPERADMIN) {
-      throw new BadRequestException('Không thể thay đổi quyền của tài khoản Quản trị viên gốc (ID #1).');
-    }
-
-    user.role = newRole;
-    await this.userRepository.save(user);
-
-    return {
-      success: true,
-      message: `Đã cập nhật vai trò của nhân viên "${user.fullName}" thành [${newRole}] thành công.`,
-      user: {
-        id: user.id,
-        fullName: user.fullName,
-        email: user.email,
-        role: user.role,
-        department: user.department?.name,
-      },
-    };
+    return this.updateUser(userId, { role: newRole }, currentUserId);
   }
 
   // Seed mẫu dữ liệu demo ban đầu

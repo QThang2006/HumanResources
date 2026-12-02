@@ -10,6 +10,7 @@ function setup(id = 2) {
     findOne: async () => user,
     save: async value => { writes.push(value); return value; },
   };
+  repository.manager = { transaction: async action => action({ getRepository: () => repository }) };
   return { service: new UsersService(repository, {}), writes };
 }
 

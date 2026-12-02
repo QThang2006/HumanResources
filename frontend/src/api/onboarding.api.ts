@@ -126,10 +126,35 @@ export const onboardingApi = {
     return apiClient.delete(`/onboarding/templates/${templateId}`);
   },
 
+  getCopilotHistory: async (): Promise<CopilotHistoryResponse> => {
+    return apiClient.get('/onboarding/chat/history');
+  },
+
+  clearCopilotHistory: async (): Promise<{
+    cleared: boolean;
+    deletedCount: number;
+    message: string;
+  }> => {
+    return apiClient.delete('/onboarding/chat/history');
+  },
+
   chatWithCopilot: async (message: string): Promise<ChatCopilotResponse> => {
-    return apiClient.post('/onboarding/chat', { message }, { timeout: 90000 });
+    return apiClient.post('/onboarding/chat', { message }, { timeout: 35000 });
   },
 };
+
+export interface CopilotHistoryMessage {
+  id: number;
+  role: 'user' | 'assistant';
+  content: string;
+  sourceDocuments?: string[];
+  createdAt: string;
+}
+
+export interface CopilotHistoryResponse {
+  userId: number;
+  messages: CopilotHistoryMessage[];
+}
 
 export type OnboardingTaskCategory = 'PAPERWORK' | 'EQUIPMENT' | 'TRAINING' | 'MEETING';
 

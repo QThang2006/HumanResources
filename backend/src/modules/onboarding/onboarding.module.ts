@@ -5,6 +5,7 @@ import { OnboardingTemplateService } from './onboarding-template.service';
 import { OnboardingController } from './onboarding.controller';
 import { OnboardingTask } from '../../entities/onboarding-task.entity';
 import { OnboardingTemplate } from '../../entities/onboarding-template.entity';
+import { CopilotMessage } from '../../entities/copilot-message.entity';
 import { EmployeeMood } from '../../entities/employee-mood.entity';
 import { Document } from '../../entities/document.entity';
 import { EmployeeTraining } from '../../entities/employee-training.entity';
@@ -17,6 +18,7 @@ import { Department } from '../../entities/department.entity';
     TypeOrmModule.forFeature([
       OnboardingTask,
       OnboardingTemplate,
+      CopilotMessage,
       EmployeeMood,
       Document,
       EmployeeTraining,

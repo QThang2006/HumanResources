@@ -11,6 +11,7 @@ export const usersApi = {
             name: string;
             code?: string;
             description?: string;
+            managerId?: number | null;
         }>
     > => {
         return apiClient.get('/users/departments');
@@ -38,6 +39,7 @@ export const usersApi = {
         phone?: string;
         jobTitle?: string;
         departmentId?: number;
+        managerId?: number | null;
         role: UserRole;
     }): Promise<{
         success: boolean;
@@ -54,6 +56,7 @@ export const usersApi = {
       userId: number,
       data: {
         departmentId?: number;
+        managerId?: number | null;
         jobTitle?: string;
         role?: UserRole;
         isActive?: boolean;

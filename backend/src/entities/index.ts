@@ -4,6 +4,8 @@ export * from './job.entity';
 export * from './application.entity';
 export * from './interview.entity';
 export * from './onboarding-task.entity';
+export * from './onboarding-template.entity';
+export * from './copilot-message.entity';
 export * from './document.entity';
 export * from './document-chunk.entity';
 export * from './training-course.entity';

@@ -1,5 +1,17 @@
-import { Controller, Get, Post, Patch, Param, Body, UseGuards, ParseIntPipe, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Param,
+  Body,
+  UseGuards,
+  ParseIntPipe,
+  Query,
+} from '@nestjs/common';
 import { OnboardingService } from './onboarding.service';
+import { OnboardingTemplateService } from './onboarding-template.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -8,10 +20,19 @@ import { UserRole } from '../../entities/user.entity';
 import { CheckInMoodDto } from './dto/check-in-mood.dto';
 import { ResolveMoodDto } from './dto/resolve-mood.dto';
 import { ChatCopilotDto } from './dto/chat-copilot.dto';
+import {
+  CreateOnboardingTaskDto,
+  UpdateOnboardingTaskDto,
+  CreateOnboardingTemplateDto,
+  UpdateOnboardingTemplateDto,
+} from './dto/onboarding-task.dto';
 
 @Controller('onboarding')
 export class OnboardingController {
-  constructor(private readonly onboardingService: OnboardingService) {}
+  constructor(
+    private readonly onboardingService: OnboardingService,
+    private readonly onboardingTemplateService: OnboardingTemplateService,
+  ) {}
 
   // Lấy checklist nhiệm vụ onboarding
   @UseGuards(JwtAuthGuard)
@@ -29,6 +50,97 @@ export class OnboardingController {
     @CurrentUser('role') userRole: UserRole,
   ) {
     return this.onboardingService.toggleTask(id, userId, userRole);
+  }
+
+  // HR / Manager / SuperAdmin thêm nhiệm vụ thử việc riêng cho nhân viên
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.HR, UserRole.SUPERADMIN)
+  @Post('tasks')
+  async createTaskForEmployee(
+    @Body() dto: CreateOnboardingTaskDto,
+    @CurrentUser('id') userId: number,
+    @CurrentUser('role') userRole: UserRole,
+  ) {
+    return this.onboardingService.createTaskForEmployee(dto, userId, userRole);
+  }
+
+  // HR / Manager / SuperAdmin chỉnh sửa nhiệm vụ thử việc của nhân viên
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.HR, UserRole.SUPERADMIN)
+  @Patch('tasks/:id')
+  async updateTaskForEmployee(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateOnboardingTaskDto,
+    @CurrentUser('id') userId: number,
+    @CurrentUser('role') userRole: UserRole,
+  ) {
+    return this.onboardingService.updateTaskForEmployee(id, dto, userId, userRole);
+  }
+
+  // HR / Manager / SuperAdmin xóa nhiệm vụ thử việc của nhân viên
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.HR, UserRole.SUPERADMIN)
+  @Delete('tasks/:id')
+  async deleteTaskForEmployee(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser('id') userId: number,
+    @CurrentUser('role') userRole: UserRole,
+  ) {
+    return this.onboardingService.deleteTaskForEmployee(id, userId, userRole);
+  }
+
+  // Lấy danh sách mẫu Checklist Onboarding (chung toàn công ty + đặc thù phòng ban)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.HR, UserRole.SUPERADMIN)
+  @Get('templates')
+  async listTemplates(
+    @CurrentUser('id') userId: number,
+    @CurrentUser('role') userRole: UserRole,
+    @Query('departmentId') departmentId?: string,
+  ) {
+    const parsedDeptId = departmentId ? parseInt(departmentId, 10) : undefined;
+    return this.onboardingTemplateService.listTemplates(
+      userId,
+      userRole,
+      parsedDeptId && !Number.isNaN(parsedDeptId) ? parsedDeptId : undefined,
+    );
+  }
+
+  // Thêm mẫu Checklist Onboarding (chung hoặc theo phòng ban)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.HR, UserRole.SUPERADMIN)
+  @Post('templates')
+  async createTemplate(
+    @Body() dto: CreateOnboardingTemplateDto,
+    @CurrentUser('id') userId: number,
+    @CurrentUser('role') userRole: UserRole,
+  ) {
+    return this.onboardingTemplateService.createTemplate(dto, userId, userRole);
+  }
+
+  // Cập nhật mẫu Checklist Onboarding
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.HR, UserRole.SUPERADMIN)
+  @Patch('templates/:id')
+  async updateTemplate(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateOnboardingTemplateDto,
+    @CurrentUser('id') userId: number,
+    @CurrentUser('role') userRole: UserRole,
+  ) {
+    return this.onboardingTemplateService.updateTemplate(id, dto, userId, userRole);
+  }
+
+  // Xóa mẫu Checklist Onboarding
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.MANAGER, UserRole.HR, UserRole.SUPERADMIN)
+  @Delete('templates/:id')
+  async deleteTemplate(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser('id') userId: number,
+    @CurrentUser('role') userRole: UserRole,
+  ) {
+    return this.onboardingTemplateService.deleteTemplate(id, userId, userRole);
   }
 
   // Kiểm tra đã check-in cảm xúc hôm nay chưa (Frontend dùng để hiện trạng thái)

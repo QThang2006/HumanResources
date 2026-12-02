@@ -60,6 +60,15 @@ export class OffboardingCase {
   @Column({ name: 'finalized_at', type: 'datetime', nullable: true })
   finalizedAt: Date;
 
+  @Column({ name: 'it_handover_confirmed_at', type: 'datetime', nullable: true })
+  itHandoverConfirmedAt: Date;
+
+  @Column({ name: 'finance_settled_at', type: 'datetime', nullable: true })
+  financeSettledAt: Date;
+
+  @Column({ name: 'work_handover_confirmed_at', type: 'datetime', nullable: true })
+  workHandoverConfirmedAt: Date;
+
   @Column({ name: 'last_workflow_run_id', type: 'varchar', length: 100, nullable: true })
   lastWorkflowRunId: string;
 

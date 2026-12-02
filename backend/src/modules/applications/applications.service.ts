@@ -3,7 +3,8 @@ import { ApplicationAcknowledgementService } from './application-acknowledgement
 import { Offer, OfferStatus } from '../../entities/offer.entity';
 import { randomBytes, randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
-import { OnboardingTask, TaskCategory } from '../../entities/onboarding-task.entity';
+import { OnboardingTask } from '../../entities/onboarding-task.entity';
+import { resolveChecklistWithEntityManager } from '../onboarding/onboarding-template.service';
 import { TrainingCourse, TrainingCourseType } from '../../entities/training-course.entity';
 import { EmployeeTraining, TrainingStatus } from '../../entities/employee-training.entity';
 import {
@@ -1024,48 +1025,11 @@ export class ApplicationsService {
             isActive: true,
           }),
         );
-        const defaultOnboardingTasks = [
-          {
-            userId: user.id,
-            title: 'Nộp hồ sơ nhân sự & Ký hợp đồng lao động',
-            description:
-              'Nộp bản sao CCCD, bằng cấp chuyên môn và hoàn tất ký hợp đồng thử việc tại phòng HR.',
-            category: TaskCategory.PAPERWORK,
-            dueDay: 1,
-          },
-          {
-            userId: user.id,
-            title: 'Nhận máy tính làm việc & Cài đặt môi trường dự án',
-            description:
-              'Gặp bộ phận IT Helpdesk nhận laptop công ty, cài đặt môi trường phát triển và kết nối mạng nội bộ.',
-            category: TaskCategory.EQUIPMENT,
-            dueDay: 2,
-          },
-          {
-            userId: user.id,
-            title: 'Gặp gỡ Quản lý trực tiếp & Phân công Buddy hướng dẫn',
-            description:
-              'Buổi họp chào mừng định hướng mục tiêu công việc thử việc và nhận phân công người kèm cặp (Buddy).',
-            category: TaskCategory.MEETING,
-            dueDay: 3,
-          },
-          {
-            userId: user.id,
-            title: 'Hoàn thành khóa học hội nhập văn hóa & An toàn thông tin',
-            description:
-              'Đọc kỹ sổ tay nhân viên 2026, hoàn thành bài kiểm tra quy chế bảo mật thông tin nội bộ.',
-            category: TaskCategory.TRAINING,
-            dueDay: 7,
-          },
-          {
-            userId: user.id,
-            title: 'Đánh giá tổng kết thử việc 30 ngày cùng Manager',
-            description:
-              'Họp 1-on-1 cùng Trưởng phòng để tổng kết đánh giá kết quả hòa nhập và kế hoạch mục tiêu quý.',
-            category: TaskCategory.MEETING,
-            dueDay: 30,
-          },
-        ];
+        const defaultOnboardingTasks = await resolveChecklistWithEntityManager(
+          manager,
+          user.id,
+          job.departmentId,
+        );
         await manager
           .getRepository(OnboardingTask)
           .save(

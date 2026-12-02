@@ -1,4 +1,11 @@
-import { Injectable, ConflictException, NotFoundException, ForbiddenException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  ConflictException,
+  NotFoundException,
+  ForbiddenException,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, In, Not } from 'typeorm';
 import { OnboardingTask } from '../../entities/onboarding-task.entity';
@@ -18,6 +25,14 @@ import {
   getVietnamRecentDays,
   shiftVietnamDateKey,
 } from './vietnam-time';
+import {
+  OnboardingTemplateService,
+  resolveOnboardingTasksForUser,
+} from './onboarding-template.service';
+import {
+  CreateOnboardingTaskDto,
+  UpdateOnboardingTaskDto,
+} from './dto/onboarding-task.dto';
 import { getTrainingCourseDetails } from '../training/training-course-history';
 import { parseTrainingDueDate } from '../training/training-due-date';
 
@@ -49,6 +64,8 @@ export class OnboardingService {
     private readonly geminiService: GeminiService,
     private readonly vectorService: VectorService,
     private readonly n8nService: N8nService,
+    @Optional()
+    private readonly templateService?: OnboardingTemplateService,
   ) { }
 
   // ────────────────────────────────────────────────────────────────────
@@ -191,6 +208,156 @@ export class OnboardingService {
       message: saved.isCompleted
         ? `✅ Đã hoàn thành: "${saved.title}"`
         : `↩️ Đã bỏ đánh dấu: "${saved.title}"`,
+    };
+  }
+
+  /**
+   * Tính lại tiến độ onboarding cho 1 nhân viên sau khi thêm/sửa/xóa nhiệm vụ.
+   */
+  private async computeTaskProgress(userId: number) {
+    const allTasks = await this.taskRepository.find({
+      where: { userId },
+      order: { dueDay: 'ASC', id: 'ASC' },
+    });
+    const totalTasks = allTasks.length;
+    const completedTasks = allTasks.filter((t) => t.isCompleted).length;
+    const progressPercent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+    return { totalTasks, completedTasks, progressPercent };
+  }
+
+  /**
+   * HR / Manager / SuperAdmin thêm nhiệm vụ thử việc riêng cho 1 nhân viên.
+   */
+  async createTaskForEmployee(
+    dto: CreateOnboardingTaskDto,
+    actorId: number,
+    actorRole: UserRole,
+  ) {
+    if (
+      actorRole !== UserRole.MANAGER &&
+      actorRole !== UserRole.HR &&
+      actorRole !== UserRole.SUPERADMIN
+    ) {
+      throw new ForbiddenException('Bạn không có quyền thêm nhiệm vụ thử việc.');
+    }
+
+    const targetUser = await this.userRepository.findOne({
+      where: { id: dto.userId },
+      relations: ['department'],
+    });
+    if (!targetUser) {
+      throw new NotFoundException(`Không tìm thấy nhân viên #${dto.userId}.`);
+    }
+
+    if (actorRole === UserRole.MANAGER && targetUser.id !== actorId) {
+      await this.assertManagerCanAccessEmployee(actorId, targetUser.id, targetUser);
+    }
+
+    const created = this.taskRepository.create({
+      userId: targetUser.id,
+      title: dto.title.trim(),
+      description: dto.description?.trim() || '',
+      category: dto.category,
+      dueDay: dto.dueDay,
+      isCompleted: false,
+      completedAt: null as any,
+    });
+    const saved = await this.taskRepository.save(created);
+    const progress = await this.computeTaskProgress(targetUser.id);
+
+    this.logger.log(
+      `➕ Onboarding task created: taskId=${saved.id}, targetUserId=${targetUser.id}, byUserId=${actorId}`,
+    );
+
+    return {
+      task: saved,
+      ...progress,
+      message: `Đã thêm nhiệm vụ "${saved.title}" cho ${targetUser.fullName}.`,
+    };
+  }
+
+  /**
+   * HR / Manager / SuperAdmin chỉnh sửa nhiệm vụ thử việc của 1 nhân viên.
+   */
+  async updateTaskForEmployee(
+    taskId: number,
+    dto: UpdateOnboardingTaskDto,
+    actorId: number,
+    actorRole: UserRole,
+  ) {
+    if (
+      actorRole !== UserRole.MANAGER &&
+      actorRole !== UserRole.HR &&
+      actorRole !== UserRole.SUPERADMIN
+    ) {
+      throw new ForbiddenException('Bạn không có quyền chỉnh sửa nhiệm vụ thử việc.');
+    }
+
+    const task = await this.taskRepository.findOne({ where: { id: taskId } });
+    if (!task) {
+      throw new NotFoundException(`Không tìm thấy nhiệm vụ #${taskId}.`);
+    }
+
+    if (actorRole === UserRole.MANAGER && task.userId !== actorId) {
+      await this.assertManagerCanAccessEmployee(actorId, task.userId);
+    }
+
+    if (dto.title !== undefined) task.title = dto.title.trim();
+    if (dto.description !== undefined) task.description = dto.description.trim();
+    if (dto.category !== undefined) task.category = dto.category;
+    if (dto.dueDay !== undefined) task.dueDay = dto.dueDay;
+
+    const saved = await this.taskRepository.save(task);
+    const progress = await this.computeTaskProgress(task.userId);
+
+    this.logger.log(
+      `✏️ Onboarding task updated: taskId=${saved.id}, targetUserId=${task.userId}, byUserId=${actorId}`,
+    );
+
+    return {
+      task: saved,
+      ...progress,
+      message: `Đã cập nhật nhiệm vụ "${saved.title}".`,
+    };
+  }
+
+  /**
+   * HR / Manager / SuperAdmin xóa nhiệm vụ thử việc của 1 nhân viên.
+   */
+  async deleteTaskForEmployee(
+    taskId: number,
+    actorId: number,
+    actorRole: UserRole,
+  ) {
+    if (
+      actorRole !== UserRole.MANAGER &&
+      actorRole !== UserRole.HR &&
+      actorRole !== UserRole.SUPERADMIN
+    ) {
+      throw new ForbiddenException('Bạn không có quyền xóa nhiệm vụ thử việc.');
+    }
+
+    const task = await this.taskRepository.findOne({ where: { id: taskId } });
+    if (!task) {
+      throw new NotFoundException(`Không tìm thấy nhiệm vụ #${taskId}.`);
+    }
+
+    if (actorRole === UserRole.MANAGER && task.userId !== actorId) {
+      await this.assertManagerCanAccessEmployee(actorId, task.userId);
+    }
+
+    await this.taskRepository.delete({ id: taskId });
+    const progress = await this.computeTaskProgress(task.userId);
+
+    this.logger.log(
+      `🗑️ Onboarding task deleted: taskId=${taskId}, targetUserId=${task.userId}, byUserId=${actorId}`,
+    );
+
+    return {
+      deletedTaskId: taskId,
+      userId: task.userId,
+      ...progress,
+      message: `Đã xóa nhiệm vụ "${task.title}".`,
     };
   }
 
@@ -1149,12 +1316,14 @@ Hãy dựa vào quy chế nội bộ trên để giải thích và trả lời c
   }
 
   // ────────────────────────────────────────────────────────────────────
-  // SEED DATA: ONBOARDING TASKS MẪU (10 nhiệm vụ onboarding)
+  // KHỞI TẠO CHECKLIST ONBOARDING THỐNG NHẤT (CHUNG + ĐẶC THÙ PHÒNG BAN)
   // ────────────────────────────────────────────────────────────────────
 
   /**
-   * Tạo 10 nhiệm vụ onboarding mẫu cho userId chỉ định.
-   * Chỉ seed khi chưa có task nào cho user đó.
+   * Khởi tạo bộ nhiệm vụ onboarding thống nhất cho userId chỉ định
+   * (chung toàn công ty + đặc thù phòng ban của nhân viên).
+   * Dùng chung nguồn `OnboardingTemplateService` với luồng ATS `hireCandidate`.
+   * Chỉ khởi tạo khi user chưa có nhiệm vụ nào.
    */
   async seedOnboardingTasks(userId: number) {
     const existingCount = await this.taskRepository.count({ where: { userId } });
@@ -1165,86 +1334,22 @@ Hãy dựa vào quy chế nội bộ trên để giải thích và trả lời c
       };
     }
 
-    const sampleTasks = [
-      {
-        userId,
-        title: 'Ký hợp đồng lao động & NDA',
-        description: 'Hoàn tất ký kết hợp đồng lao động thử việc và thỏa thuận bảo mật thông tin (NDA) với phòng HR.',
-        category: 'PAPERWORK' as any,
-        dueDay: 1,
-      },
-      {
-        userId,
-        title: 'Nộp hồ sơ nhân sự đầy đủ',
-        description: 'Nộp CMND/CCCD, bằng cấp, sơ yếu lý lịch, ảnh 3x4, giấy khám sức khỏe cho phòng HR.',
-        category: 'PAPERWORK' as any,
-        dueDay: 2,
-      },
-      {
-        userId,
-        title: 'Nhận laptop & thiết bị làm việc',
-        description: 'Liên hệ phòng IT để nhận laptop, chuột, bàn phím, tai nghe và badge ra vào văn phòng.',
-        category: 'EQUIPMENT' as any,
-        dueDay: 1,
-      },
-      {
-        userId,
-        title: 'Cài đặt môi trường làm việc',
-        description: 'Cài đặt các phần mềm cần thiết: IDE, Git, Docker, Slack, Google Workspace, VPN công ty.',
-        category: 'EQUIPMENT' as any,
-        dueDay: 3,
-      },
-      {
-        userId,
-        title: 'Hoàn thành khóa học Văn hóa Công ty',
-        description: 'Xem video giới thiệu văn hóa, giá trị cốt lõi, quy tắc ứng xử và chính sách nội bộ công ty.',
-        category: 'TRAINING' as any,
-        dueDay: 5,
-      },
-      {
-        userId,
-        title: 'Hoàn thành khóa An toàn Thông tin',
-        description: 'Tham gia khóa đào tạo bắt buộc về bảo mật thông tin, phishing awareness và password policy.',
-        category: 'TRAINING' as any,
-        dueDay: 7,
-      },
-      {
-        userId,
-        title: 'Gặp gỡ Trưởng phòng (1-on-1)',
-        description: 'Buổi họp 1-on-1 với Trưởng phòng để trao đổi về kỳ vọng, OKRs, và lộ trình phát triển.',
-        category: 'MEETING' as any,
-        dueDay: 3,
-      },
-      {
-        userId,
-        title: 'Tham dự buổi Welcome Lunch Team',
-        description: 'Tham gia bữa trưa chào mừng với toàn bộ team để làm quen và xây dựng kết nối.',
-        category: 'MEETING' as any,
-        dueDay: 5,
-      },
-      {
-        userId,
-        title: 'Hoàn thành dự án thử thách tuần 2',
-        description: 'Thực hiện mini-project được giao trong tuần 2 để đánh giá năng lực kỹ thuật ban đầu.',
-        category: 'TRAINING' as any,
-        dueDay: 14,
-      },
-      {
-        userId,
-        title: 'Buổi đánh giá giữa kỳ thử việc',
-        description: 'Tham gia buổi review giữa kỳ thử việc (ngày 30) với Manager và HR để nhận feedback.',
-        category: 'MEETING' as any,
-        dueDay: 30,
-      },
-    ];
+    const user = await this.userRepository.findOne({ where: { id: userId } });
+    const departmentId = user?.departmentId ?? null;
 
-    const tasks = sampleTasks.map((t) => this.taskRepository.create(t));
+    const draftTasks = this.templateService
+      ? await this.templateService.getChecklistItemsForUser(userId, departmentId)
+      : resolveOnboardingTasksForUser({ userId, departmentId, templates: [] });
+
+    const tasks = draftTasks.map((t) => this.taskRepository.create(t));
     await this.taskRepository.save(tasks);
 
-    this.logger.log(`🌱 Seeded ${tasks.length} onboarding tasks for userId=${userId}`);
+    this.logger.log(
+      `🌱 Seeded ${tasks.length} unified onboarding tasks for userId=${userId} (departmentId=${departmentId ?? 'ALL'})`,
+    );
 
     return {
-      message: `Đã tạo ${tasks.length} nhiệm vụ onboarding mẫu cho user #${userId}.`,
+      message: `Đã tạo ${tasks.length} nhiệm vụ onboarding chuẩn cho user #${userId}.`,
       seeded: true,
       count: tasks.length,
     };

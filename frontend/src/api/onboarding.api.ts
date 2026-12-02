@@ -65,10 +65,115 @@ export const onboardingApi = {
     });
   },
 
+  createEmployeeTask: async (payload: {
+    userId: number;
+    title: string;
+    description?: string;
+    category: OnboardingTaskCategory;
+    dueDay: number;
+  }): Promise<MutateEmployeeTaskResponse> => {
+    return apiClient.post('/onboarding/tasks', payload);
+  },
+
+  updateEmployeeTask: async (
+    taskId: number,
+    payload: {
+      title?: string;
+      description?: string;
+      category?: OnboardingTaskCategory;
+      dueDay?: number;
+    },
+  ): Promise<MutateEmployeeTaskResponse> => {
+    return apiClient.patch(`/onboarding/tasks/${taskId}`, payload);
+  },
+
+  deleteEmployeeTask: async (taskId: number): Promise<DeleteEmployeeTaskResponse> => {
+    return apiClient.delete(`/onboarding/tasks/${taskId}`);
+  },
+
+  getTemplates: async (departmentId?: number): Promise<OnboardingTemplatesResponse> => {
+    return apiClient.get('/onboarding/templates', {
+      params: departmentId ? { departmentId } : undefined,
+    });
+  },
+
+  createTemplate: async (payload: {
+    departmentId?: number | null;
+    title: string;
+    description?: string;
+    category: OnboardingTaskCategory;
+    dueDay: number;
+  }): Promise<{ template: OnboardingTemplateItem; message: string }> => {
+    return apiClient.post('/onboarding/templates', payload);
+  },
+
+  updateTemplate: async (
+    templateId: number,
+    payload: {
+      title?: string;
+      description?: string;
+      category?: OnboardingTaskCategory;
+      dueDay?: number;
+      isActive?: boolean;
+    },
+  ): Promise<{ template: OnboardingTemplateItem; message: string }> => {
+    return apiClient.patch(`/onboarding/templates/${templateId}`, payload);
+  },
+
+  deleteTemplate: async (
+    templateId: number,
+  ): Promise<{ deletedTemplateId: number; message: string }> => {
+    return apiClient.delete(`/onboarding/templates/${templateId}`);
+  },
+
   chatWithCopilot: async (message: string): Promise<ChatCopilotResponse> => {
     return apiClient.post('/onboarding/chat', { message }, { timeout: 90000 });
   },
 };
+
+export type OnboardingTaskCategory = 'PAPERWORK' | 'EQUIPMENT' | 'TRAINING' | 'MEETING';
+
+export interface MutateEmployeeTaskResponse {
+  task: TeamOnboardingTaskItem;
+  progressPercent: number;
+  totalTasks: number;
+  completedTasks: number;
+  message: string;
+}
+
+export interface DeleteEmployeeTaskResponse {
+  deletedTaskId: number;
+  userId: number;
+  progressPercent: number;
+  totalTasks: number;
+  completedTasks: number;
+  message: string;
+}
+
+export interface OnboardingTemplateItem {
+  id: number;
+  departmentId: number | null;
+  title: string;
+  description?: string | null;
+  category: OnboardingTaskCategory;
+  dueDay: number;
+  sortOrder?: number;
+  isActive: boolean;
+}
+
+export interface OnboardingTemplatesResponse {
+  departmentId: number | null;
+  departmentName: string | null;
+  companyTemplates: OnboardingTemplateItem[];
+  departmentTemplates: OnboardingTemplateItem[];
+  presetSuggestions: Array<{
+    title: string;
+    description: string;
+    category: OnboardingTaskCategory;
+    dueDay: number;
+    sortOrder: number;
+  }>;
+}
 
 export interface TeamOnboardingTaskItem {
   id: number;

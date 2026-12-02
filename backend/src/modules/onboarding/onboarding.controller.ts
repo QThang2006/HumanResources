@@ -240,7 +240,21 @@ export class OnboardingController {
     return this.onboardingService.updateTrainingProgress(id, userId, progressPercent);
   }
 
-  // Trợ lý Sổ tay Onboarding 24/7 (RAG Chatbot + Function Calling tự tích checklist)
+  // Lấy lịch sử hội thoại AI Copilot đã lưu của nhân viên đang đăng nhập
+  @UseGuards(JwtAuthGuard)
+  @Get('chat/history')
+  async getCopilotHistory(@CurrentUser('id') userId: number) {
+    return this.onboardingService.getCopilotHistory(userId);
+  }
+
+  // Xóa lịch sử hội thoại AI Copilot để bắt đầu "Cuộc trò chuyện mới"
+  @UseGuards(JwtAuthGuard)
+  @Delete('chat/history')
+  async clearCopilotHistory(@CurrentUser('id') userId: number) {
+    return this.onboardingService.clearCopilotHistory(userId);
+  }
+
+  // Trợ lý Sổ tay Onboarding 24/7 (RAG Chatbot đa lượt & lưu lịch sử)
   @UseGuards(JwtAuthGuard)
   @Post('chat')
   async chatWithCopilot(

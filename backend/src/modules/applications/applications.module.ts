@@ -12,6 +12,7 @@ import { Job } from '../../entities/job.entity';
 import { Interview } from '../../entities/interview.entity';
 import { User } from '../../entities/user.entity';
 import { OnboardingTask } from '../../entities/onboarding-task.entity';
+import { OnboardingTemplate } from '../../entities/onboarding-template.entity';
 import { TrainingCourse } from '../../entities/training-course.entity';
 import { EmployeeTraining } from '../../entities/employee-training.entity';
 import { JobsModule } from '../jobs/jobs.module';
@@ -37,6 +38,7 @@ import {
       InterviewDelivery,
       User,
       OnboardingTask,
+      OnboardingTemplate,
       TrainingCourse,
       EmployeeTraining,
       Offer,

@@ -25,6 +25,7 @@ import {
   Target,
   Briefcase,
   Building,
+  RotateCcw,
 } from 'lucide-react';
 
 // ─────────────────────────────────────────────────────────────────────
@@ -557,6 +558,8 @@ const CopilotChatWidget: React.FC = () => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [clearingHistory, setClearingHistory] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [failedPrompt, setFailedPrompt] = useState<string | null>(null);
 
@@ -567,6 +570,49 @@ const CopilotChatWidget: React.FC = () => {
   const inputId = useId();
 
   const nextId = () => `msg-${++messageIdRef.current}`;
+
+  // Tải lịch sử hội thoại đã lưu khi mở/F5 trang
+  useEffect(() => {
+    let active = true;
+    onboardingApi
+      .getCopilotHistory()
+      .then((res) => {
+        if (!active) return;
+        const hydrated: ChatMessage[] = (res?.messages || []).map((m) => ({
+          id: `db-${m.id}`,
+          role: m.role,
+          content: m.content,
+          sourceDocuments: m.sourceDocuments ?? [],
+        }));
+        setMessages(hydrated);
+      })
+      .catch(() => {
+        // Bỏ qua lỗi tải lịch sử lần đầu, vẫn cho phép chat bình thường
+      })
+      .finally(() => {
+        if (active) setHistoryLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleNewConversation = async () => {
+    if (isLoadingRef.current || clearingHistory) return;
+    setClearingHistory(true);
+    setError(null);
+    setFailedPrompt(null);
+    try {
+      await onboardingApi.clearCopilotHistory();
+      setMessages([]);
+      setInput('');
+      stickToBottomRef.current = true;
+    } catch {
+      setError('Không thể tạo cuộc trò chuyện mới lúc này. Vui lòng thử lại.');
+    } finally {
+      setClearingHistory(false);
+    }
+  };
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -629,19 +675,33 @@ const CopilotChatWidget: React.FC = () => {
       className="h-[560px] flex flex-col bg-white border border-slate-200 rounded-xl p-5 shadow-xs"
     >
       {/* Header */}
-      <div className="shrink-0 flex items-center justify-between pb-3 border-b border-slate-100">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100">
+      <div className="shrink-0 flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100 shrink-0">
             <Sparkles className="w-4 h-4 text-blue-600" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h3 id="copilot-title" className="text-sm font-bold text-slate-900 leading-tight">AI Copilot</h3>
-            <p className="text-[11px] text-slate-500">Trợ lý sổ tay nhân viên 24/7</p>
+            <p className="text-[11px] text-slate-500 truncate">Trợ lý sổ tay đa lượt 24/7</p>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
-          <span className={`w-1.5 h-1.5 rounded-full ${isLoading ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}`} />
-          {isLoading ? 'Đang suy nghĩ' : 'Trực tuyến'}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={handleNewConversation}
+              disabled={isLoading || clearingHistory}
+              title="Xóa lịch sử hiện tại để bắt đầu cuộc trò chuyện mới"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50"
+            >
+              <RotateCcw className={`w-3 h-3 ${clearingHistory ? 'animate-spin' : ''}`} />
+              <span>Cuộc trò chuyện mới</span>
+            </button>
+          )}
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
+            <span className={`w-1.5 h-1.5 rounded-full ${isLoading ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}`} />
+            {isLoading ? 'Đang suy nghĩ' : 'Trực tuyến'}
+          </div>
         </div>
       </div>
 
@@ -654,7 +714,12 @@ const CopilotChatWidget: React.FC = () => {
         aria-label="Cuộc hội thoại với AI Copilot"
         className="mt-3 flex-1 min-h-0 overflow-y-auto overflow-x-hidden space-y-3 pr-1"
       >
-        {messages.length === 0 && !isLoading ? (
+        {historyLoading ? (
+          <div className="py-10 flex flex-col items-center justify-center gap-2 text-slate-400">
+            <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+            <p className="text-xs">Đang tải lịch sử hội thoại...</p>
+          </div>
+        ) : messages.length === 0 && !isLoading ? (
           <div className="py-4 text-center">
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-2.5">
               <BookOpen className="w-5 h-5 text-blue-600" />

@@ -9,6 +9,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, In, Not } from 'typeorm';
 import { OnboardingTask } from '../../entities/onboarding-task.entity';
+import { CopilotMessage, CopilotMessageRole } from '../../entities/copilot-message.entity';
 import { EmployeeMood, MoodType } from '../../entities/employee-mood.entity';
 import { Document } from '../../entities/document.entity';
 import { EmployeeTraining, TrainingStatus } from '../../entities/employee-training.entity';
@@ -66,6 +67,9 @@ export class OnboardingService {
     private readonly n8nService: N8nService,
     @Optional()
     private readonly templateService?: OnboardingTemplateService,
+    @Optional()
+    @InjectRepository(CopilotMessage)
+    private readonly copilotMessageRepository?: Repository<CopilotMessage>,
   ) { }
 
   // ────────────────────────────────────────────────────────────────────
@@ -1136,23 +1140,116 @@ export class OnboardingService {
   }
 
   // ────────────────────────────────────────────────────────────────────
-  // THÀNH VIÊN 3: TRỢ LÝ SỔ TAY AI COPILOT (Bước 4)
+  // THÀNH VIÊN 3: TRỢ LÝ SỔ TAY AI COPILOT (Bước 4 — Đa lượt & Lưu lịch sử)
   // ────────────────────────────────────────────────────────────────────
 
   /**
-   * Trợ lý Sổ tay AI Copilot — RAG-based chatbot.
+   * Lấy lịch sử hội thoại AI Copilot đã lưu theo `userId` (mặc định 50 tin gần nhất).
+   */
+  async getCopilotHistory(userId: number, limit: number = 50) {
+    if (!this.copilotMessageRepository) {
+      return { userId, messages: [] };
+    }
+
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+    const latestDesc = await this.copilotMessageRepository.find({
+      where: { userId },
+      order: { createdAt: 'DESC', id: 'DESC' },
+      take: safeLimit,
+    });
+
+    const messages = [...latestDesc].reverse().map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      sourceDocuments: Array.isArray(m.sourceDocuments) ? m.sourceDocuments : [],
+      createdAt: m.createdAt,
+    }));
+
+    return { userId, messages };
+  }
+
+  /**
+   * Xóa toàn bộ lịch sử hội thoại AI Copilot của `userId` ("Cuộc trò chuyện mới").
+   */
+  async clearCopilotHistory(userId: number) {
+    if (!this.copilotMessageRepository) {
+      return { cleared: true, deletedCount: 0, message: 'Đã bắt đầu cuộc trò chuyện mới.' };
+    }
+
+    const result = await this.copilotMessageRepository.delete({ userId });
+    const deletedCount = result?.affected ?? 0;
+
+    this.logger.log(`🧹 Cleared Copilot history: userId=${userId}, deleted=${deletedCount}`);
+
+    return {
+      cleared: true,
+      deletedCount,
+      message: 'Đã bắt đầu cuộc trò chuyện mới.',
+    };
+  }
+
+  private async saveCopilotExchange(
+    userId: number,
+    userMessage: string,
+    assistantReply: string,
+    sourceDocuments: string[],
+  ): Promise<void> {
+    if (!this.copilotMessageRepository) return;
+
+    const userRow = this.copilotMessageRepository.create({
+      userId,
+      role: CopilotMessageRole.USER,
+      content: userMessage,
+      sourceDocuments: null,
+    });
+    const assistantRow = this.copilotMessageRepository.create({
+      userId,
+      role: CopilotMessageRole.ASSISTANT,
+      content: assistantReply,
+      sourceDocuments: sourceDocuments.length > 0 ? sourceDocuments : null,
+    });
+
+    await this.copilotMessageRepository.save([userRow, assistantRow]);
+  }
+
+  /**
+   * Trợ lý Sổ tay AI Copilot — RAG-based chatbot hỗ trợ hội thoại đa lượt.
    * Luồng xử lý:
-   *   1. Lấy danh sách documents từ DB (sổ tay nhân viên, quy trình nội bộ)
-   *   2. Nhúng context documents vào prompt
-   *   3. Gọi GeminiService.generateText() để trả lời
-   *   4. Nếu Gemini offline → trả fallback message
+   *   1. Tải 6 tin nhắn gần nhất của userId từ `copilot_messages` làm ngữ cảnh đa lượt.
+   *   2. Tra cứu hybrid RAG (vector + BM25) kết hợp ngữ cảnh câu hỏi trước cho câu hỏi nối tiếp.
+   *   3. Gọi GeminiService.generateText() kèm `{ timeoutMs: 20000 }` tránh treo request.
+   *   4. Lưu tin nhắn user & phản hồi assistant vào `copilot_messages`.
    */
   async chatWithCopilot(userId: number, message: string) {
-    // Lấy thông tin user để personalize response
-    const user = await this.userRepository.findOne({
-      where: { id: userId },
-      relations: ['department'],
-    });
+    const COPILOT_CONTEXT_LIMIT = 6;
+    const COPILOT_TIMEOUT_MS = 20000;
+
+    // 1. Lấy thông tin user & 6 tin nhắn gần nhất làm ngữ cảnh hội thoại đa lượt
+    const [user, recentHistoryDesc] = await Promise.all([
+      this.userRepository.findOne({
+        where: { id: userId },
+        relations: ['department'],
+      }),
+      this.copilotMessageRepository
+        ? this.copilotMessageRepository.find({
+            where: { userId },
+            order: { createdAt: 'DESC', id: 'DESC' },
+            take: COPILOT_CONTEXT_LIMIT,
+          })
+        : Promise.resolve([] as CopilotMessage[]),
+    ]);
+
+    const recentHistory = [...recentHistoryDesc].reverse();
+
+    // Kết hợp câu hỏi gần nhất nếu câu hiện tại là câu hỏi nối tiếp ngắn để RAG không mất chủ đề
+    const lastUserMessage = [...recentHistory]
+      .reverse()
+      .find((m) => m.role === CopilotMessageRole.USER)?.content;
+    const retrievalQuery =
+      lastUserMessage && message.trim().length < 60
+        ? `${lastUserMessage} ${message}`
+        : message;
 
     // Lấy documents có sẵn (sổ tay, tài liệu nội bộ) kèm các Chunks nội dung để làm RAG context
     const documents = await this.docRepository.find({
@@ -1181,7 +1278,7 @@ export class OnboardingService {
     if (allChunks.length > 0) {
       let queryEmbedding: number[] = [];
       try {
-        queryEmbedding = await this.vectorService.generateEmbedding(message);
+        queryEmbedding = await this.vectorService.generateEmbedding(retrievalQuery);
       } catch (err: any) {
         this.logger.warn(`Lỗi tạo embedding câu hỏi Copilot: ${err.message}`);
       }
@@ -1192,7 +1289,7 @@ export class OnboardingService {
         allChunks,
         4,
         0.05,
-        message,
+        retrievalQuery,
       );
 
       if (relevantResults.length > 0) {
@@ -1228,62 +1325,89 @@ export class OnboardingService {
         .join('\n\n------------------------------------\n\n');
     }
 
+    const resolvedSources = sourceDocuments.length > 0 ? sourceDocuments : docTitles.slice(0, 3);
+
     // Kiểm tra Gemini có sẵn sàng không
     if (!this.geminiService.isAvailable()) {
       this.logger.warn('Gemini AI chưa cấu hình — trả fallback cho chatWithCopilot.');
+      const fallbackReply = this.getFallbackReply(message);
+      await this.saveCopilotExchange(userId, message, fallbackReply, resolvedSources);
       return {
         userId,
-        reply: this.getFallbackReply(message),
-        sourceDocuments: sourceDocuments.length > 0 ? sourceDocuments : docTitles.slice(0, 3),
+        reply: fallbackReply,
+        sourceDocuments: resolvedSources,
         toolActionExecuted: null,
       };
     }
 
-    // Xây dựng prompt RAG với system instruction chuyên sâu
+    // Xây dựng khối ngữ cảnh lịch sử hội thoại gần đây (4-6 tin nhắn)
+    const historyBlock =
+      recentHistory.length > 0
+        ? recentHistory
+            .map((m) => {
+              const speaker = m.role === CopilotMessageRole.USER ? 'Nhân viên' : 'AI Copilot';
+              return `- ${speaker}: ${String(m.content || '').slice(0, 600)}`;
+            })
+            .join('\n')
+        : '(Chưa có lịch sử hội thoại trước đó — đây là câu hỏi đầu tiên.)';
+
+    // Xây dựng prompt RAG với system instruction chuyên sâu & hỗ trợ hội thoại đa lượt
     const systemInstruction = `Bạn là Trợ lý Sổ tay Nhân viên AI (HR Copilot) chính thức của công ty Enterprise HR Tech Corporation.
 Nhiệm vụ: Trả lời chính xác, tận tình, đầy đủ và thân thiện các câu hỏi của nhân viên về quy trình nội bộ, chính sách thử việc, ngày phép, giờ giấc làm việc, chế độ đãi ngộ, bảo hiểm, thiết bị, và văn hóa công ty.
 Nguyên tắc trả lời:
 1. Sử dụng trực tiếp thông tin từ các tài liệu nội bộ và quy chế công ty được cung cấp dưới đây để trả lời câu hỏi một cách chi tiết, cụ thể (nêu rõ số ngày phép, con số %, khung giờ, quyền lợi, thiết bị, quy trình đánh giá, v.v.).
-2. Tuyệt đối KHÔNG đùn đẩy hoặc trả lời qua loa bảo nhân viên "liên hệ phòng HR" khi thông tin đã có trong quy chế. Hãy giải thích cặn kẽ và giải đáp thoả đáng trước; chỉ gợi ý liên hệ HR khi nhân viên cần làm thủ tục giấy tờ nộp đơn hoặc trường hợp đặc biệt ngoài quy chế.
-3. Luôn xưng hô thân thiện, lịch sự bằng tiếng Việt ("Chào bạn [Tên]", "Chúc bạn làm việc hiệu quả").
-4. Định dạng câu trả lời rõ ràng bằng gạch đầu dòng Markdown dễ đọc.`;
+2. Luôn đọc kỹ LỊCH SỬ HỘI THOẠI GẦN ĐÂY để hiểu đúng ngữ cảnh khi nhân viên hỏi nối tiếp (ví dụ: "còn thử việc thì sao?", "nộp ở đâu?", "tỷ lệ bao nhiêu?").
+3. Tuyệt đối KHÔNG đùn đẩy hoặc trả lời qua loa bảo nhân viên "liên hệ phòng HR" khi thông tin đã có trong quy chế. Hãy giải thích cặn kẽ và giải đáp thoả đáng trước; chỉ gợi ý liên hệ HR khi nhân viên cần làm thủ tục giấy tờ nộp đơn hoặc trường hợp đặc biệt ngoài quy chế.
+4. Luôn xưng hô thân thiện, lịch sự bằng tiếng Việt ("Chào bạn [Tên]", "Chúc bạn làm việc hiệu quả").
+5. Định dạng câu trả lời rõ ràng bằng gạch đầu dòng Markdown dễ đọc.`;
 
     const prompt = `THÔNG TIN NHÂN SỰ ĐANG HỎI:
 - Họ và tên: ${user?.fullName || 'Nhân viên'}
 - Vị trí công tác: ${user?.jobTitle || 'Nhân sự mới'}
 - Phòng ban: ${user?.department?.name || 'N/A'}
 
+LỊCH SỬ HỘI THOẠI GẦN ĐÂY (${recentHistory.length} tin nhắn):
+${historyBlock}
+
 CƠ SỞ TRI THỨC VÀ QUY CHẾ CÔNG TY ĐÃ ĐƯỢC PHÊ DUYỆT (KNOWLEDGE BASE):
 ${docContext}
 
-CÂU HỎI CỦA NHÂN VIÊN:
+CÂU HỎI MỚI NHẤT CỦA NHÂN VIÊN:
 "${message}"
 
-Hãy dựa vào quy chế nội bộ trên để giải thích và trả lời cặn kẽ, cụ thể cho bạn ${user?.fullName || 'Nhân sự'}.`;
+Hãy dựa vào lịch sử hội thoại và quy chế nội bộ trên để giải thích và trả lời cặn kẽ, cụ thể cho bạn ${user?.fullName || 'Nhân sự'}.`;
 
     try {
-      let reply = await this.geminiService.generateText(prompt, systemInstruction);
+      let reply = await this.geminiService.generateText(prompt, systemInstruction, {
+        timeoutMs: COPILOT_TIMEOUT_MS,
+      });
 
       if (!reply || reply.trim().length === 0 || reply.includes('sự cố kết nối')) {
         reply = `Chào bạn ${user?.fullName || 'Nhân sự'},\n\nDựa trên các quy chế và tài liệu nội bộ đã được phê duyệt (${sourceDocuments.join(', ')}):\n\n${docContext}`;
       }
 
-      this.logger.log(`🤖 AI Copilot: userId=${userId}, question="${message.substring(0, 50)}...", gemini=OK, sources=${sourceDocuments.join(', ')}`);
+      await this.saveCopilotExchange(userId, message, reply, resolvedSources);
+
+      this.logger.log(`🤖 AI Copilot: userId=${userId}, history=${recentHistory.length}, question="${message.substring(0, 50)}...", gemini=OK, sources=${sourceDocuments.join(', ')}`);
 
       return {
         userId,
         reply,
-        sourceDocuments: sourceDocuments.length > 0 ? sourceDocuments : docTitles.slice(0, 3),
+        sourceDocuments: resolvedSources,
         toolActionExecuted: null,
       };
     } catch (error: any) {
       this.logger.error(`AI Copilot error: ${error.message}`);
+      const errorFallbackReply = docContext
+        ? `Chào bạn ${user?.fullName || 'Nhân sự'},\n\nDựa trên các quy chế nội bộ (${sourceDocuments.join(', ')}):\n\n${docContext}`
+        : 'Xin lỗi, trợ lý AI đang gặp sự cố. Vui lòng thử lại sau hoặc liên hệ phòng HR.';
+
+      await this.saveCopilotExchange(userId, message, errorFallbackReply, resolvedSources);
+
       return {
         userId,
-        reply: docContext
-          ? `Chào bạn ${user?.fullName || 'Nhân sự'},\n\nDựa trên các quy chế nội bộ (${sourceDocuments.join(', ')}):\n\n${docContext}`
-          : 'Xin lỗi, trợ lý AI đang gặp sự cố. Vui lòng thử lại sau hoặc liên hệ phòng HR.',
-        sourceDocuments: sourceDocuments.length > 0 ? sourceDocuments : docTitles.slice(0, 3),
+        reply: errorFallbackReply,
+        sourceDocuments: resolvedSources,
         toolActionExecuted: null,
       };
     }

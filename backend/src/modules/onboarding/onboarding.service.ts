@@ -36,6 +36,7 @@ import {
 } from './dto/onboarding-task.dto';
 import { getTrainingCourseDetails } from '../training/training-course-history';
 import { parseTrainingDueDate } from '../training/training-due-date';
+import { canReadDocument, readableDocumentVisibilities, redactDocumentHistory } from '../documents/document-access';
 
 /**
  * 📌 PHÂN HỆ ONBOARDING, COPILOT RAG & TEAM MOOD
@@ -1158,7 +1159,11 @@ export class OnboardingService {
       take: safeLimit,
     });
 
-    const messages = [...latestDesc].reverse().map((m) => ({
+    const [user, sourceDocuments] = await Promise.all([
+      this.userRepository.findOne({ where: { id: userId }, select: { id: true, role: true } }),
+      this.docRepository.find({ select: { id: true, title: true, visibility: true } }),
+    ]);
+    const messages = redactDocumentHistory([...latestDesc].reverse(), sourceDocuments, user?.role).map((m) => ({
       id: m.id,
       role: m.role,
       content: m.content,
@@ -1240,7 +1245,8 @@ export class OnboardingService {
         : Promise.resolve([] as CopilotMessage[]),
     ]);
 
-    const recentHistory = [...recentHistoryDesc].reverse();
+    const sourceAccess = await this.docRepository.find({ select: { id: true, title: true, visibility: true } });
+    const recentHistory = redactDocumentHistory([...recentHistoryDesc].reverse(), sourceAccess, user?.role);
 
     // Kết hợp câu hỏi gần nhất nếu câu hiện tại là câu hỏi nối tiếp ngắn để RAG không mất chủ đề
     const lastUserMessage = [...recentHistory]
@@ -1253,11 +1259,11 @@ export class OnboardingService {
 
     // Lấy documents có sẵn (sổ tay, tài liệu nội bộ) kèm các Chunks nội dung để làm RAG context
     const documents = await this.docRepository.find({
-      where: { status: 'READY' as any },
+      where: { status: 'READY' as any, visibility: In(readableDocumentVisibilities(user?.role)) },
       relations: ['chunks'],
       take: 20,
       order: { createdAt: 'DESC' },
-    });
+    }).then(rows => rows.filter(document => canReadDocument(document, user?.role)));
 
     const docTitles = documents.map((d) => d.title);
 

@@ -8,6 +8,12 @@ export enum DocumentStatus {
   FAILED = 'FAILED',
 }
 
+export enum DocumentVisibility {
+  ALL_EMPLOYEES = 'ALL_EMPLOYEES',
+  MANAGERS_ONLY = 'MANAGERS_ONLY',
+  HR_ADMIN_ONLY = 'HR_ADMIN_ONLY',
+}
+
 @Entity('documents')
 export class Document {
   @PrimaryGeneratedColumn()
@@ -31,6 +37,15 @@ export class Document {
 
   @Column({ type: 'enum', enum: DocumentStatus, default: DocumentStatus.PROCESSING })
   status: DocumentStatus;
+
+  @Column({ type: 'enum', enum: DocumentVisibility, default: DocumentVisibility.ALL_EMPLOYEES })
+  visibility: DocumentVisibility;
+
+  @Column({ name: 'processing_error', type: 'varchar', length: 500, nullable: true })
+  processingError: string | null;
+
+  @Column({ name: 'extraction_method', type: 'varchar', length: 10, nullable: true })
+  extractionMethod: 'TEXT' | 'OCR' | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

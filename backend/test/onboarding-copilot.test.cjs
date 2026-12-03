@@ -64,6 +64,7 @@ function createCopilotHarness() {
     async findOne({ where }) {
       return {
         id: where.id,
+        role: 'EMPLOYEE',
         fullName: 'Trần Viết Đạt',
         jobTitle: 'AI Engineer',
         department: { id: 1, name: 'Kỹ Thuật & AI' },

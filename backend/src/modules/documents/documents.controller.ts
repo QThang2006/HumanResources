@@ -27,7 +27,7 @@ import { User, UserRole } from '../../entities/user.entity';
 
 @Controller('documents')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.SUPERADMIN, UserRole.HR, UserRole.MANAGER)
+@Roles(UserRole.SUPERADMIN, UserRole.HR, UserRole.MANAGER, UserRole.EMPLOYEE)
 export class DocumentsController {
     constructor(
         private readonly documentsService: DocumentsService,
@@ -37,8 +37,8 @@ export class DocumentsController {
     // 1. LẤY DANH SÁCH DOCUMENT
     // =========================
     @Get()
-    findAll() {
-        return this.documentsService.findAll();
+    findAll(@Req() request: { user: User }) {
+        return this.documentsService.findAll(request.user.role);
     }
 
     @Delete(':id')
@@ -79,6 +79,7 @@ export class DocumentsController {
     uploadPdf(
         @UploadedFile() file: Express.Multer.File,
         @Req() request: { user: User },
+        @Body('visibility') visibility?: string,
     ) {
         if (!file) {
             throw new BadRequestException(
@@ -89,6 +90,7 @@ export class DocumentsController {
         return this.documentsService.uploadPdf(
             file,
             request.user.id,
+            visibility,
         );
     }
 
@@ -97,6 +99,7 @@ export class DocumentsController {
     // =========================
     @Post('search')
     searchKnowledgeBase(
+        @Req() request: { user: User },
         @Body()
         body: {
             query: string;
@@ -119,11 +122,13 @@ export class DocumentsController {
         return this.documentsService.searchKnowledgeBase(
             query,
             topK,
+            request.user.role,
         );
     }
 
     @Post('workflow-search')
     searchKnowledgeBaseThroughWorkflow(
+        @Req() request: { user: User },
         @Body()
         body: {
             query: string;
@@ -148,20 +153,23 @@ export class DocumentsController {
             query,
             topK,
             authorization,
+            request.user.role,
         );
     }
 
     @Post('rag-answer')
     generateGroundedAnswer(
+        @Req() request: { user: User },
         @Body()
         body: {
             query: string;
             contexts: RagContextInput[];
         },
     ) {
-        return this.documentsService.generateGroundedAnswer(
+        return this.documentsService.answerForRole(
             body.query,
             body.contexts,
+            request.user.role,
         );
     }
 }

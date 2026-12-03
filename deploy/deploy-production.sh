@@ -20,6 +20,14 @@ echo "=========================================="
 
 cd "${PROJECT_DIR}"
 
+# The SSH receiver owns the lock while publishing configuration and deploying.
+# For manual calls, re-exec under flock; --close prevents PM2/daemon children
+# from inheriting a lock descriptor and keeping future deployments blocked.
+if [ "${HR_DEPLOY_LOCK_HELD:-}" != "1" ]; then
+  exec flock --close -w 600 "${PROJECT_DIR}/.deploy.lock" \
+    env HR_DEPLOY_LOCK_HELD=1 bash "$0" "$@"
+fi
+
 # 1. Đảm bảo các thư mục dữ liệu bền vững (volumes) tồn tại trước khi mount
 mkdir -p "${PROJECT_DIR}/backend/uploads/documents" \
          "${PROJECT_DIR}/backend/uploads/cvs" \

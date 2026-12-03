@@ -1,11 +1,16 @@
 import { apiClient } from './client';
 
+export type DocumentVisibility = 'ALL_EMPLOYEES' | 'MANAGERS_ONLY' | 'HR_ADMIN_ONLY';
+
 export interface KnowledgeDocument {
     id: number;
     title: string;
     fileUrl: string;
     fileType: string;
     status: 'PROCESSING' | 'READY' | 'FAILED';
+    visibility?: DocumentVisibility;
+    processingError?: string | null;
+    extractionMethod?: 'TEXT' | 'OCR' | null;
     uploadedBy: number;
 
     uploader: {
@@ -52,6 +57,7 @@ export const documentsApi = {
 
     uploadPdf: async (
         file: File,
+        visibility: DocumentVisibility = 'ALL_EMPLOYEES',
     ): Promise<{
         id: number;
         title: string;
@@ -61,6 +67,7 @@ export const documentsApi = {
     }> => {
         const formData = new FormData();
         formData.append('file', file);
+        formData.append('visibility', visibility);
 
         return apiClient.post('/documents/upload', formData);
     },

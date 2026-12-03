@@ -9,7 +9,7 @@
     "lint": "oxlint src",
     "typecheck": "tsc --noEmit",
     "pretest": "nest build",
-    "test": "node --test test/health.test.cjs test/users-role-boundary.test.cjs test/department-manager.test.cjs test/documents.test.cjs test/gemini-timeout.test.cjs test/training-due-date.test.cjs test/job-headcount-deadline.test.cjs test/offer-reissue.test.cjs test/interview-reschedule-cancel.test.cjs test/application-rejection-tracking.test.cjs test/hire-onboarding-sync.test.cjs test/onboarding-mood.test.cjs test/onboarding-rbac.test.cjs test/onboarding-checklist.test.cjs test/onboarding-copilot.test.cjs test/onboarding-training-deadlines.test.cjs test/training-active-assignments.test.cjs test/offboarding-lifecycle.test.cjs test/user-manager-sync.test.cjs test/performance-review-history.test.cjs test/offboarding-handover.test.cjs",
+    "test": "node --test test/health.test.cjs test/users-role-boundary.test.cjs test/department-manager.test.cjs test/documents.test.cjs test/gemini-timeout.test.cjs test/training-due-date.test.cjs test/job-headcount-deadline.test.cjs test/offer-reissue.test.cjs test/interview-reschedule-cancel.test.cjs test/application-rejection-tracking.test.cjs test/hire-onboarding-sync.test.cjs test/onboarding-mood.test.cjs test/onboarding-rbac.test.cjs test/onboarding-checklist.test.cjs test/onboarding-copilot.test.cjs test/onboarding-training-deadlines.test.cjs test/training-active-assignments.test.cjs test/offboarding-lifecycle.test.cjs test/user-manager-sync.test.cjs test/performance-review-history.test.cjs test/offboarding-handover.test.cjs test/documents-access.test.cjs test/knowledge-pdf.test.cjs",
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\"",
     "start": "nest start",
@@ -40,6 +40,8 @@
     "test:review-calendar": "node --test test/review-calendar.test.cjs",
     "test:review-calendar-http": "node --test test/review-calendar-http.test.cjs",
     "test:tv4-workflows": "node --test test/training-reminder.test.cjs test/tv4-automation-workflows.test.cjs test/tv4-workflow-upgrade.test.cjs test/manual-workflow-runs.test.cjs",
+    "test:document-access": "node --test test/documents-access.test.cjs test/knowledge-pdf.test.cjs",
+    "test:document-access:mysql": "node --test test/documents-access-mysql.test.cjs",
     "test:documents": "node --test test/documents.test.cjs",
     "test:website-ack": "node --test test/website-acknowledgement.test.cjs ../scripts/test-website-acknowledgement-workflow.cjs",
     "test:website-ack:http": "node --test test/website-acknowledgement-http.test.cjs"

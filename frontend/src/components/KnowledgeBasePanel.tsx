@@ -20,7 +20,11 @@ import {
   documentsApi,
   type KnowledgeDocument,
   type RagWorkflowSearchResponse,
+  type DocumentVisibility,
 } from '../api/documents.api';
+import { useAuth } from '../context/AuthContext';
+import { DocumentVisibilityField } from './DocumentVisibilityField';
+import { documentVisibilityLabels } from './document-visibility';
 
 import { KnowledgeEvidence } from './KnowledgeEvidence';
 import { KnowledgeAnswer } from './KnowledgeAnswer';
@@ -54,7 +58,14 @@ const statusLabel = (status: KnowledgeDocument['status']) => {
 };
 
 export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' }> = ({ presentation = 'standard' }) => {
+  const { user } = useAuth();
+  return <KnowledgeBaseWorkspace key={`${user?.id ?? 'anonymous'}:${user?.role ?? ''}`} presentation={presentation} />;
+};
+
+const KnowledgeBaseWorkspace: React.FC<{ presentation: 'standard' | 'admin' }> = ({ presentation }) => {
   const isAdminPresentation = presentation === 'admin';
+  const { user } = useAuth();
+  const canManage = user?.role === 'SUPERADMIN' || user?.role === 'HR';
   const [workspace, setWorkspace] = useState<'search' | 'documents'>('search');
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
   const [loading, setLoading] = useState(true);
@@ -79,6 +90,8 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadLock = useRef(false);
+  const [visibility, setVisibility] = useState<DocumentVisibility>('ALL_EMPLOYEES');
 
   const loadDocuments = useCallback(async () => {
     setLoading(true);
@@ -103,6 +116,7 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
   }, [loadDocuments]);
 
   const handleUpload = async () => {
+    if (!canManage || uploadLock.current) return;
     if (!selectedFile) {
       setMessage({ type: 'error', text: 'Vui lòng chọn file PDF.' });
       return;
@@ -119,10 +133,11 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
     }
 
     try {
+      uploadLock.current = true;
       setUploading(true);
       setMessage(null);
 
-      const result = await documentsApi.uploadPdf(selectedFile);
+      const result = await documentsApi.uploadPdf(selectedFile, visibility);
       setMessage({
         type: 'success',
         text: `${result.message} (${result.chunkCount} nội dung)`,
@@ -137,14 +152,17 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
       console.error(error);
       setMessage({
         type: 'error',
-        text: 'Tải lên hoặc xử lý PDF thất bại.',
+        text: error instanceof Error ? error.message : 'Tải lên hoặc xử lý PDF thất bại.',
       });
+      await loadDocuments();
     } finally {
+      uploadLock.current = false;
       setUploading(false);
     }
   };
 
   const selectPdfFile = (file: File | null) => {
+    if (uploadLock.current) return;
     if (!file) return;
 
     if (!isPdfFile(file)) {
@@ -338,6 +356,8 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
 
       {message && (
         <div
+          role={message.type === 'error' ? 'alert' : 'status'}
+          aria-atomic="true"
           className={`flex items-start gap-3 rounded-xl border bg-white px-4 py-3 text-sm font-semibold shadow-sm ${
             message.type === 'success'
               ? 'border-emerald-200 text-emerald-700'
@@ -359,7 +379,7 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
           <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
             <div className="max-w-2xl">
               <h2 className="text-xl font-semibold tracking-tight text-slate-900">
-                Quản lý tài liệu
+                {canManage ? 'Quản lý tài liệu' : 'Tài liệu được chia sẻ'}
               </h2>
               <p className="mt-2 text-sm leading-6 text-slate-600">
               Tài liệu nội bộ, truy xuất và đối chiếu
@@ -386,7 +406,8 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
           </div>
         </div>
 
-        <div className="grid xl:grid-cols-[280px_minmax(0,1fr)]">
+        <div className={canManage ? 'grid xl:grid-cols-[280px_minmax(0,1fr)]' : 'grid'}>
+          {canManage && (
           <aside className="border-b border-slate-200 bg-white p-5 xl:border-b-0 xl:border-r">
             <div className="flex items-center gap-3">
               <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-primary-50 text-primary-600">
@@ -400,6 +421,7 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
 
             <button
               type="button"
+              disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
               onDragEnter={event => {
                 event.preventDefault();
@@ -433,12 +455,16 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
             <input
               ref={fileInputRef}
               type="file"
+              aria-label="Chọn tài liệu PDF"
+              disabled={uploading}
               accept="application/pdf,.pdf"
               onChange={event =>
                 selectPdfFile(event.target.files?.[0] ?? null)
               }
               className="hidden"
             />
+
+            <DocumentVisibilityField value={visibility} onChange={setVisibility} disabled={uploading} />
 
             {selectedFile && (
               <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3.5">
@@ -472,6 +498,7 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
               {uploading ? 'Đang xử lý...' : 'Tải lên'}
             </button>
           </aside>
+          )}
 
           <div className="min-w-0">
             <div className="border-b border-slate-200 px-5 py-4 sm:px-7">
@@ -548,10 +575,17 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
                         <p className="mt-1 text-xs text-slate-600">
                           {document.uploader?.name ?? '—'}
                         </p>
+                        <p className="mt-1 text-xs leading-5 text-slate-600">
+                          {documentVisibilityLabels[document.visibility ?? 'ALL_EMPLOYEES']}
+                          {document.extractionMethod === 'OCR' ? ' · Đã nhận dạng ảnh scan' : ''}
+                        </p>
+                        {document.status === 'FAILED' && document.processingError && (
+                          <p className="mt-2 max-w-prose text-xs leading-5 text-rose-700">{document.processingError}</p>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3 pl-14 sm:pl-0">
+                    <div className="flex flex-wrap items-center gap-3 pl-14 sm:pl-0">
                       <div className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
                         <Layers3 className="h-3.5 w-3.5" />
                         {document.chunkCount} nội dung
@@ -564,7 +598,7 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
                         <span className="h-1.5 w-1.5 rounded-full bg-current opacity-80" />
                         {statusLabel(document.status)}
                       </span>
-                      <button
+                      {canManage && <button
                         type="button"
                         onClick={() => setPendingDelete(document)}
                         disabled={deletingId === document.id}
@@ -577,7 +611,7 @@ export const KnowledgeBasePanel: React.FC<{ presentation?: 'standard' | 'admin' 
                         ) : (
                           <Trash2 className="h-4 w-4" />
                         )}
-                      </button>
+                      </button>}
                     </div>
                   </article>
                 ))}

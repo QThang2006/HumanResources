@@ -31,30 +31,35 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT CAST(JSON_OBJECTAGG(config_key, config_value) AS CHAR) AS cfg FROM workflow_config WHERE config_key LIKE 'wf01.%' OR config_key LIKE 'common.%';",
-        "options": {}
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/config?prefixes=wf01.,common.' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
       },
       "id": "2b51858e-00e0-50be-a152-cde9117f38ee",
-      "name": "MySQL Load Config",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Load Config",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         460,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
     },
     {
       "parameters": {
-        "jsCode": "const cfgOf = (nodeName) => { try { const raw = $(nodeName).first().json.cfg; return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {}; } catch (e) { return {}; } };\n// WF-00 | Phân tích callback_data \"case:<ACTION>:<caseId>\" và kiểm tra quyền (chỉ chat đã cấu hình mới được bấm)\nconst cq = $('Telegram Trigger Callback').first().json.callback_query || {};\nconst parts = String(cq.data || '').split(':');\nconst cfg = cfgOf('MySQL Load Config');\nconst chatId = String((cq.message && cq.message.chat && cq.message.chat.id) ?? '').trim();\nconst allowed = ['wf01.hr_chat_id', 'wf01.manager_chat_id', 'wf01.director_chat_id', 'common.admin_chat_id']\n  .map(k => String(cfg[k] || '').trim()).filter(Boolean);\nconst action = parts[1];\nconst caseId = parseInt(parts[2], 10);\nconst validAction = ['ACK', 'SUPPORT', 'FALSE_ALARM'].includes(action);\nconst from = cq.from || {};\nconst who = (from.username ? '@' + from.username : (from.first_name || String(from.id || 'unknown'))).slice(0, 60);\nconst OK_TEXT = { ACK: '✅ Đã ghi nhận: bạn đã liên hệ nhân viên.', SUPPORT: '🆘 Đã chuyển lên HR để hỗ trợ thêm.', FALSE_ALARM: '🚫 Đã đóng ca (báo nhầm).' };\n\nlet authorized = false, answerText = 'Thao tác không hợp lệ.';\nif (parts[0] !== 'case' || !validAction || !(caseId > 0)) {\n  answerText = caseId > 0 ? 'Thao tác không hợp lệ.' : 'Tin nhắn này không gắn với mã ca nào.';\n} else if (!allowed.includes(chatId)) {\n  answerText = 'Bạn không có quyền thao tác trên ca này.';\n} else {\n  authorized = true;\n}\nreturn [{ json: { authorized, action: action || '', caseId: caseId > 0 ? caseId : 0, who, queryId: String(cq.id || ''),\n  answerText, okText: OK_TEXT[action] || 'Đã ghi nhận.' } }];"
+        "jsCode": "const cfgOf = (nodeName) => { try { const raw = $(nodeName).first().json.cfg; return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {}; } catch (e) { return {}; } };\n// WF-00 | Phân tích callback_data \"case:<ACTION>:<caseId>\" và kiểm tra quyền (chỉ chat đã cấu hình mới được bấm)\nconst cq = $('Telegram Trigger Callback').first().json.callback_query || {};\nconst parts = String(cq.data || '').split(':');\nconst cfg = cfgOf('API Load Config');\nconst chatId = String((cq.message && cq.message.chat && cq.message.chat.id) ?? '').trim();\nconst allowed = ['wf01.hr_chat_id', 'wf01.manager_chat_id', 'wf01.director_chat_id', 'common.admin_chat_id']\n  .map(k => String(cfg[k] || '').trim()).filter(Boolean);\nconst action = parts[1];\nconst caseId = parseInt(parts[2], 10);\nconst validAction = ['ACK', 'SUPPORT', 'FALSE_ALARM'].includes(action);\nconst from = cq.from || {};\nconst who = (from.username ? '@' + from.username : (from.first_name || String(from.id || 'unknown'))).slice(0, 60);\nconst OK_TEXT = { ACK: '✅ Đã ghi nhận: bạn đã liên hệ nhân viên.', SUPPORT: '🆘 Đã chuyển lên HR để hỗ trợ thêm.', FALSE_ALARM: '🚫 Đã đóng ca (báo nhầm).' };\n\nlet authorized = false, answerText = 'Thao tác không hợp lệ.';\nif (parts[0] !== 'case' || !validAction || !(caseId > 0)) {\n  answerText = caseId > 0 ? 'Thao tác không hợp lệ.' : 'Tin nhắn này không gắn với mã ca nào.';\n} else if (!allowed.includes(chatId)) {\n  answerText = 'Bạn không có quyền thao tác trên ca này.';\n} else {\n  authorized = true;\n}\nreturn [{ json: { authorized, action: action || '', caseId: caseId > 0 ? caseId : 0, who, queryId: String(cq.id || ''),\n  answerText, okText: OK_TEXT[action] || 'Đã ghi nhận.' } }];"
       },
       "id": "9eaddda1-0cfc-521f-aa08-d6300fcb2f54",
       "name": "Code Parse & Authorize",
@@ -102,26 +107,36 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "UPDATE hr_cases SET status = CASE ? WHEN 'ACK' THEN 'ACKED' WHEN 'SUPPORT' THEN IF(status = 'OPEN', 'ESCALATED_L2', status) WHEN 'FALSE_ALARM' THEN 'FALSE_ALARM' ELSE status END, ack_at = COALESCE(ack_at, NOW()), ack_by = ?, closed_at = IF(? = 'FALSE_ALARM', NOW(), closed_at), last_escalated_at = IF(? = 'SUPPORT', NOW(), last_escalated_at) WHERE id = ? AND status IN ('OPEN','ESCALATED_L2','ESCALATED_L3');",
+        "method": "PATCH",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/cases/' + $json.caseId + '/callback' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ [ $json.action, $json.who, $json.action, $json.action, $json.caseId ] }}"
-        }
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: $json.action, who: $json.who }) }}"
       },
       "id": "0ac49d7d-7a1c-59fa-ad32-2f14cef189f6",
-      "name": "MySQL Update Case",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Update Case",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1120,
         200
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput"
     },
     {
@@ -155,14 +170,14 @@
       "main": [
         [
           {
-            "node": "MySQL Load Config",
+            "node": "API Load Config",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Load Config": {
+    "API Load Config": {
       "main": [
         [
           {
@@ -188,7 +203,7 @@
       "main": [
         [
           {
-            "node": "MySQL Update Case",
+            "node": "API Update Case",
             "type": "main",
             "index": 0
           }
@@ -202,7 +217,7 @@
         ]
       ]
     },
-    "MySQL Update Case": {
+    "API Update Case": {
       "main": [
         [
           {

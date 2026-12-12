@@ -23,26 +23,29 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT u.id, u.full_name, u.email, u.job_title, u.created_at AS hire_date, d.name AS dept_name, m.full_name AS mentor_name, m.email AS mentor_email, DATEDIFF(NOW(), u.created_at) AS days_in_company FROM users u LEFT JOIN departments d ON u.department_id = d.id LEFT JOIN users m ON u.manager_id = m.id WHERE (? IS NOT NULL AND u.id = ?) OR (? IS NULL AND u.role = 'EMPLOYEE' AND u.is_active = 1 AND DATEDIFF(NOW(), u.created_at) <= 35 AND NOT EXISTS (SELECT 1 FROM notification_log nl WHERE nl.workflow = 'WF-03' AND nl.notif_type = 'GRADUATION' AND nl.user_id = u.id AND nl.status = 'SENT'));",
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/onboarding/probation-employees?forceUserId=' + encodeURIComponent(String($('SLA Test Context & Config').first().json.forceUserId ?? '')) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ [ $('SLA Test Context & Config').first().json.forceUserId ?? null, $('SLA Test Context & Config').first().json.forceUserId ?? null, $('SLA Test Context & Config').first().json.forceUserId ?? null ] }}"
+          "timeout": 15000
         }
       },
       "id": "a1c30e03-b7a4-4f03-a003-000000000002",
-      "name": "MySQL Probation Employees",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Probation Employees",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         900,
         300
-      ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      }
+      ]
     },
     {
       "parameters": {
@@ -60,31 +63,34 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT id, title, category, due_day, is_completed, completed_at FROM onboarding_tasks WHERE user_id = ? ORDER BY due_day ASC;",
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/users/' + $json.id + '/onboarding-tasks' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ [ $json.id ] }}"
+          "timeout": 15000
         }
       },
       "id": "a1c30e03-b7a4-4f03-a003-000000000004",
-      "name": "MySQL Employee Tasks",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Employee Tasks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1340,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "alwaysOutputData": true
     },
     {
       "parameters": {
-        "jsCode": "// WF-03 | Tính tiến độ & SLA cho từng nhân viên thử việc. KHÔNG dùng dữ liệu mặc định giả: thiếu dữ liệu -> DATA_MISSING (không gửi tin).\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\ntry {\n  const user = $('Split In Batches').first().json;\n  const ctx = $('SLA Test Context & Config').first().json;\n  let cfg = {};\n  try { cfg = JSON.parse($('MySQL Load Config').first().json.cfg || '{}'); } catch (e) { cfg = {}; }\n  const ESCALATE_AFTER_DAYS = Number(cfg['wf03.escalate_after_days'] || 7);\n  const chatId = String(cfg['wf03.chat_id'] || '').trim();\n\n  if (!user || !user.id) return [{ json: { statusTier: 'DATA_MISSING', reason: 'NO_USER' } }];\n\n  const tasks = $('MySQL Employee Tasks').all().map(i => i.json).filter(t => t.id);\n  const sentLog = $('MySQL Get Sent Log').all().map(i => i.json).filter(r => r.notif_type);\n\n  const isDone = (t) => t.is_completed === 1 || t.is_completed === true || t.is_completed === '1';\n  const totalTasks = tasks.length;\n  if (totalTasks === 0 && !ctx.forceStatus) {\n    return [{ json: { statusTier: 'DATA_MISSING', reason: 'NO_TASKS', userId: user.id } }];\n  }\n  let completedTasks = tasks.filter(isDone).length;\n  let progressPercent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;\n  const daysInCompany = (ctx.mockDaysInCompany !== null && ctx.mockDaysInCompany !== undefined)\n    ? ctx.mockDaysInCompany : Math.max(0, parseInt(user.days_in_company, 10) || 0);\n\n  const overdue = tasks\n    .filter(t => !isDone(t) && daysInCompany > Number(t.due_day))\n    .map(t => ({ ...t, lateDays: daysInCompany - Number(t.due_day) }));\n  const maxLate = overdue.reduce((m, t) => Math.max(m, t.lateDays), 0);\n\n  let statusTier = 'ON_TRACK';\n  if (ctx.forceStatus) {\n    statusTier = ctx.forceStatus;\n    if (statusTier === 'GRADUATED_100') { progressPercent = 100; completedTasks = totalTasks; }\n  } else if (progressPercent === 100 && totalTasks > 0 && daysInCompany >= 28) {\n    statusTier = 'GRADUATED_100';\n  } else if (overdue.length > 0) {\n    statusTier = 'OVERDUE_BREACH';\n  }\n\n  // Chống gửi trùng: đã gửi tuần này (OVERDUE) hoặc đã từng gửi (GRADUATION)\n  const intendedTier = statusTier;\n  if (!ctx.ignoreSent) {\n    if (statusTier === 'OVERDUE_BREACH' && sentLog.some(r => r.notif_type === 'OVERDUE' && r.period_key === ctx.weekKey)) statusTier = 'ALREADY_SENT';\n    if (statusTier === 'GRADUATED_100' && sentLog.some(r => r.notif_type === 'GRADUATION')) statusTier = 'ALREADY_SENT';\n  }\n\n  const fullName = user.full_name || 'Nhân viên';\n  const jobTitle = user.job_title || 'Nhân viên mới';\n  const deptName = user.dept_name || 'Chưa phân phòng';\n  const mentorName = user.mentor_name || 'chưa phân công';\n  const escalate = maxLate >= ESCALATE_AFTER_DAYS;\n  const riskLevel = escalate ? 'CAO' : (overdue.length >= 3 ? 'TRUNG BÌNH' : 'THẤP');\n\n  const lineOf = (t) => '• [Hạn Day ' + t.due_day + ' · trễ ' + t.lateDays + ' ngày] ' + t.title + ' (' + (t.category || 'Khác') + ')';\n  const overdueListRaw = overdue.length ? overdue.map(lineOf).join('\\n') : '• (không có nhiệm vụ trễ hạn)';\n\n  const alertText = [\n    '⚠️ <b>CẢNH BÁO TIẾN ĐỘ ONBOARDING: TASK QUÁ HẠN SLA</b>', '',\n    '👤 <b>Nhân sự:</b> ' + esc(fullName) + ' (' + esc(jobTitle) + ' - ' + esc(deptName) + ')',\n    '⏳ <b>Thời gian tại công ty:</b> Ngày thứ ' + daysInCompany,\n    '📊 <b>Tiến độ:</b> ' + completedTasks + '/' + totalTasks + ' nhiệm vụ (' + progressPercent + '%)',\n    '🎯 <b>Mức rủi ro:</b> ' + riskLevel,\n    '🤝 <b>Mentor:</b> ' + esc(mentorName), '',\n    '🚨 <b>Nhiệm vụ đang trễ hạn:</b>', esc(overdueListRaw), '',\n    escalate ? '🔥 <b>Có nhiệm vụ trễ từ ' + ESCALATE_AFTER_DAYS + ' ngày trở lên - đề nghị Quản lý/HR cùng can thiệp.</b>'\n             : '👉 <i>Nhờ Mentor và nhân sự phối hợp hoàn thành sớm trong tuần.</i>'\n  ].join('\\n').substring(0, 4000);\n\n  const emailText = [\n    'Chào ' + fullName + ',', '',\n    'Hệ thống ghi nhận bạn đang có ' + overdue.length + ' nhiệm vụ thử việc đã quá hạn:', '',\n    overdueListRaw, '',\n    'Vui lòng truy cập Workspace tại ' + ctx.workspaceUrl + ' để hoàn thiện sớm.',\n    'Nếu gặp khó khăn, hãy liên hệ Mentor ' + mentorName + ' để được hỗ trợ.', '',\n    'Trân trọng,', 'Phòng Nhân sự & Vận hành'\n  ].join('\\n');\n\n  const email = user.email || '';\n  const mentorEmail = user.mentor_email || '';\n  return [{ json: {\n    userId: user.id, fullName, email, jobTitle, deptName, mentorName, mentorEmail,\n    emailTo: email || mentorEmail, emailCc: (email && mentorEmail) ? mentorEmail : '',\n    telegramChatId: chatId, daysInCompany, totalTasks, completedTasks, progressPercent,\n    overdueCount: overdue.length, maxLateDays: maxLate, statusTier, intendedTier, riskLevel,\n    alertText, emailText, runId: ctx.runId, weekKey: ctx.weekKey,\n    emailSubject: '[HR Onboarding] Đôn đốc hoàn thành nhiệm vụ thử việc: ' + fullName\n  } }];\n} catch (err) {\n  return [{ json: { statusTier: 'DATA_MISSING', reason: 'ENGINE_ERROR: ' + err.message } }];\n}"
+        "jsCode": "// WF-03 | Tính tiến độ & SLA cho từng nhân viên thử việc. KHÔNG dùng dữ liệu mặc định giả: thiếu dữ liệu -> DATA_MISSING (không gửi tin).\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\ntry {\n  const user = $('Split In Batches').first().json;\n  const ctx = $('SLA Test Context & Config').first().json;\n  let cfg = {};\n  try { cfg = JSON.parse($('API Load Config').first().json.cfg || '{}'); } catch (e) { cfg = {}; }\n  const ESCALATE_AFTER_DAYS = Number(cfg['wf03.escalate_after_days'] || 7);\n  const chatId = String(cfg['wf03.chat_id'] || '').trim();\n\n  if (!user || !user.id) return [{ json: { statusTier: 'DATA_MISSING', reason: 'NO_USER' } }];\n\n  const tasks = $('API Employee Tasks').all().map(i => i.json).filter(t => t.id);\n  const sentLog = $('API Get Sent Log').all().map(i => i.json).filter(r => r.notif_type);\n\n  const isDone = (t) => t.is_completed === 1 || t.is_completed === true || t.is_completed === '1';\n  const totalTasks = tasks.length;\n  if (totalTasks === 0 && !ctx.forceStatus) {\n    return [{ json: { statusTier: 'DATA_MISSING', reason: 'NO_TASKS', userId: user.id } }];\n  }\n  let completedTasks = tasks.filter(isDone).length;\n  let progressPercent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;\n  const daysInCompany = (ctx.mockDaysInCompany !== null && ctx.mockDaysInCompany !== undefined)\n    ? ctx.mockDaysInCompany : Math.max(0, parseInt(user.days_in_company, 10) || 0);\n\n  const overdue = tasks\n    .filter(t => !isDone(t) && daysInCompany > Number(t.due_day))\n    .map(t => ({ ...t, lateDays: daysInCompany - Number(t.due_day) }));\n  const maxLate = overdue.reduce((m, t) => Math.max(m, t.lateDays), 0);\n\n  let statusTier = 'ON_TRACK';\n  if (ctx.forceStatus) {\n    statusTier = ctx.forceStatus;\n    if (statusTier === 'GRADUATED_100') { progressPercent = 100; completedTasks = totalTasks; }\n  } else if (progressPercent === 100 && totalTasks > 0 && daysInCompany >= 28) {\n    statusTier = 'GRADUATED_100';\n  } else if (overdue.length > 0) {\n    statusTier = 'OVERDUE_BREACH';\n  }\n\n  // Chống gửi trùng: đã gửi tuần này (OVERDUE) hoặc đã từng gửi (GRADUATION)\n  const intendedTier = statusTier;\n  if (!ctx.ignoreSent) {\n    if (statusTier === 'OVERDUE_BREACH' && sentLog.some(r => r.notif_type === 'OVERDUE' && r.period_key === ctx.weekKey)) statusTier = 'ALREADY_SENT';\n    if (statusTier === 'GRADUATED_100' && sentLog.some(r => r.notif_type === 'GRADUATION')) statusTier = 'ALREADY_SENT';\n  }\n\n  const fullName = user.full_name || 'Nhân viên';\n  const jobTitle = user.job_title || 'Nhân viên mới';\n  const deptName = user.dept_name || 'Chưa phân phòng';\n  const mentorName = user.mentor_name || 'chưa phân công';\n  const escalate = maxLate >= ESCALATE_AFTER_DAYS;\n  const riskLevel = escalate ? 'CAO' : (overdue.length >= 3 ? 'TRUNG BÌNH' : 'THẤP');\n\n  const lineOf = (t) => '• [Hạn Day ' + t.due_day + ' · trễ ' + t.lateDays + ' ngày] ' + t.title + ' (' + (t.category || 'Khác') + ')';\n  const overdueListRaw = overdue.length ? overdue.map(lineOf).join('\\n') : '• (không có nhiệm vụ trễ hạn)';\n\n  const alertText = [\n    '⚠️ <b>CẢNH BÁO TIẾN ĐỘ ONBOARDING: TASK QUÁ HẠN SLA</b>', '',\n    '👤 <b>Nhân sự:</b> ' + esc(fullName) + ' (' + esc(jobTitle) + ' - ' + esc(deptName) + ')',\n    '⏳ <b>Thời gian tại công ty:</b> Ngày thứ ' + daysInCompany,\n    '📊 <b>Tiến độ:</b> ' + completedTasks + '/' + totalTasks + ' nhiệm vụ (' + progressPercent + '%)',\n    '🎯 <b>Mức rủi ro:</b> ' + riskLevel,\n    '🤝 <b>Mentor:</b> ' + esc(mentorName), '',\n    '🚨 <b>Nhiệm vụ đang trễ hạn:</b>', esc(overdueListRaw), '',\n    escalate ? '🔥 <b>Có nhiệm vụ trễ từ ' + ESCALATE_AFTER_DAYS + ' ngày trở lên - đề nghị Quản lý/HR cùng can thiệp.</b>'\n             : '👉 <i>Nhờ Mentor và nhân sự phối hợp hoàn thành sớm trong tuần.</i>'\n  ].join('\\n').substring(0, 4000);\n\n  const emailText = [\n    'Chào ' + fullName + ',', '',\n    'Hệ thống ghi nhận bạn đang có ' + overdue.length + ' nhiệm vụ thử việc đã quá hạn:', '',\n    overdueListRaw, '',\n    'Vui lòng truy cập Workspace tại ' + ctx.workspaceUrl + ' để hoàn thiện sớm.',\n    'Nếu gặp khó khăn, hãy liên hệ Mentor ' + mentorName + ' để được hỗ trợ.', '',\n    'Trân trọng,', 'Phòng Nhân sự & Vận hành'\n  ].join('\\n');\n\n  const email = user.email || '';\n  const mentorEmail = user.mentor_email || '';\n  return [{ json: {\n    userId: user.id, fullName, email, jobTitle, deptName, mentorName, mentorEmail,\n    emailTo: email || mentorEmail, emailCc: (email && mentorEmail) ? mentorEmail : '',\n    telegramChatId: chatId, daysInCompany, totalTasks, completedTasks, progressPercent,\n    overdueCount: overdue.length, maxLateDays: maxLate, statusTier, intendedTier, riskLevel,\n    alertText, emailText, runId: ctx.runId, weekKey: ctx.weekKey,\n    emailSubject: '[HR Onboarding] Đôn đốc hoàn thành nhiệm vụ thử việc: ' + fullName\n  } }];\n} catch (err) {\n  return [{ json: { statusTier: 'DATA_MISSING', reason: 'ENGINE_ERROR: ' + err.message } }];\n}"
       },
       "id": "a1c30e03-b7a4-4f03-a003-000000000005",
       "name": "SLA & Progress Engine",
@@ -337,49 +343,57 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT CAST(JSON_OBJECTAGG(config_key, config_value) AS CHAR) AS cfg FROM workflow_config WHERE config_key LIKE 'wf03.%';",
-        "options": {}
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/config?prefixes=wf03.' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
       },
       "id": "6cfba847-a97c-51b4-afd8-0a37e6038bc4",
-      "name": "MySQL Load Config",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Load Config",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         680,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT notif_type, period_key, channel, status FROM notification_log WHERE workflow = 'WF-03' AND user_id = ? AND status = 'SENT' AND (notif_type = 'GRADUATION' OR (notif_type = 'OVERDUE' AND period_key = ?));",
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/onboarding/sent-log?userId=' + $('Split In Batches').first().json.id + '&weekKey=' + encodeURIComponent(String($('SLA Test Context & Config').first().json.weekKey || '')) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ [ $('Split In Batches').first().json.id, $('SLA Test Context & Config').first().json.weekKey ] }}"
+          "timeout": 15000
         }
       },
       "id": "4751c583-fe9a-5b82-aacb-a0c289e9eda0",
-      "name": "MySQL Get Sent Log",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Get Sent Log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1560,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "alwaysOutputData": true
     },
     {
@@ -410,31 +424,41 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO notification_log (workflow, notif_type, user_id, period_key, channel, status, error_message, run_id) VALUES ('WF-03', ?, ?, ?, 'TELEGRAM', ?, ?, ?), ('WF-03', ?, ?, ?, 'EMAIL', ?, ?, ?) ON DUPLICATE KEY UPDATE status = VALUES(status), error_message = VALUES(error_message), run_id = VALUES(run_id), created_at = NOW();",
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/notifications/log' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ (() => { const e = $('SLA & Progress Engine').first().json; const grad = e.statusTier === 'GRADUATED_100'; const type = grad ? 'GRADUATION' : 'OVERDUE'; const period = grad ? 'ONCE' : e.weekKey; const res = (n) => { try { const j = $(n).first().json || {}; return j.error ? ['FAILED', String((j.error && j.error.message) || j.error).slice(0, 480)] : ['SENT', null]; } catch (x) { return ['FAILED', 'node không chạy']; } }; const tg = res(grad ? 'Telegram Congratulate Graduation' : 'Telegram Alert Overdue'); const em = res(grad ? 'Email Graduation Letter' : 'Email Overdue Notice'); return [type, e.userId, period, tg[0], tg[1], e.runId, type, e.userId, period, em[0], em[1], e.runId]; })() }}"
-        }
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const e = $('SLA & Progress Engine').first().json; const grad = e.statusTier === 'GRADUATED_100'; const type = grad ? 'GRADUATION' : 'OVERDUE'; const period = grad ? 'ONCE' : e.weekKey; const res = (n) => { try { const j = $(n).first().json || {}; return j.error ? ['FAILED', String((j.error && j.error.message) || j.error).slice(0, 480)] : ['SENT', null]; } catch (x) { return ['FAILED', 'node không chạy']; } }; const tg = res(grad ? 'Telegram Congratulate Graduation' : 'Telegram Alert Overdue'); const em = res(grad ? 'Email Graduation Letter' : 'Email Overdue Notice'); return JSON.stringify({ items: [{ workflow: 'WF-03', notifType: type, userId: e.userId, periodKey: period, channel: 'TELEGRAM', status: tg[0], errorMessage: tg[1], runId: e.runId }, { workflow: 'WF-03', notifType: type, userId: e.userId, periodKey: period, channel: 'EMAIL', status: em[0], errorMessage: em[1], runId: e.runId }] }); })() }}"
       },
       "id": "4102e9a2-e208-5f13-9728-b80b2af3d5e4",
-      "name": "MySQL Log Notification",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Log Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         3140,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "jsCode": "// WF-03 | Tổng kết lượt chạy (chạy khi vòng lặp kết thúc). Số tin gửi thật nằm trong notification_log.\nconst ctx = $('SLA Test Context & Config').first().json;\nconst candidates = $('MySQL Probation Employees').all().filter(i => i.json.id).length;\nreturn [{ json: {\n  workflow: 'WF-03 Onboarding SLA Guardian', runId: ctx.runId, trigger: ctx.trigger, weekKey: ctx.weekKey,\n  candidates, completedAt: new Date().toISOString(), status: 'BATCH_COMPLETED'\n} }];"
+        "jsCode": "// WF-03 | Tổng kết lượt chạy (chạy khi vòng lặp kết thúc). Số tin gửi thật nằm trong notification_log.\nconst ctx = $('SLA Test Context & Config').first().json;\nconst candidates = $('API Probation Employees').all().filter(i => i.json.id).length;\nreturn [{ json: {\n  workflow: 'WF-03 Onboarding SLA Guardian', runId: ctx.runId, trigger: ctx.trigger, weekKey: ctx.weekKey,\n  candidates, completedAt: new Date().toISOString(), status: 'BATCH_COMPLETED'\n} }];"
       },
       "id": "ce0a95b6-f34e-5d54-8042-99621323594e",
       "name": "Code Run Summary",
@@ -447,26 +471,36 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_runs (run_id, workflow, trigger_type, finished_at, processed, succeeded, failed, status, details) SELECT ?, 'WF-03', ?, NOW(), ?, COALESCE(SUM(status = 'SENT'), 0), COALESCE(SUM(status = 'FAILED'), 0), CASE WHEN COALESCE(SUM(status = 'FAILED'), 0) = 0 THEN 'SUCCESS' WHEN COALESCE(SUM(status = 'SENT'), 0) > 0 THEN 'PARTIAL' ELSE 'FAILED' END, JSON_OBJECT('week', ?, 'candidates', ?) FROM notification_log WHERE run_id = ?;",
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/workflow-runs/from-notifications' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ [ $json.runId, $json.trigger, $json.candidates, $json.weekKey, $json.candidates, $json.runId ] }}"
-        }
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ runId: $json.runId, workflow: 'WF-03', triggerType: $json.trigger, candidates: $json.candidates, details: { week: $json.weekKey, candidates: $json.candidates } }) }}"
       },
       "id": "52dc3439-951d-529a-a92d-f2fc7e80e5f8",
-      "name": "MySQL Log Run",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Log Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1560,
         600
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput"
     }
   ],
@@ -497,25 +531,25 @@
       "main": [
         [
           {
-            "node": "MySQL Load Config",
+            "node": "API Load Config",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Load Config": {
+    "API Load Config": {
       "main": [
         [
           {
-            "node": "MySQL Probation Employees",
+            "node": "API Probation Employees",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Probation Employees": {
+    "API Probation Employees": {
       "main": [
         [
           {
@@ -537,7 +571,7 @@
         ],
         [
           {
-            "node": "MySQL Employee Tasks",
+            "node": "API Employee Tasks",
             "type": "main",
             "index": 0
           }
@@ -548,25 +582,25 @@
       "main": [
         [
           {
-            "node": "MySQL Log Run",
+            "node": "API Log Run",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Employee Tasks": {
+    "API Employee Tasks": {
       "main": [
         [
           {
-            "node": "MySQL Get Sent Log",
+            "node": "API Get Sent Log",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Get Sent Log": {
+    "API Get Sent Log": {
       "main": [
         [
           {
@@ -628,7 +662,7 @@
       "main": [
         [
           {
-            "node": "MySQL Log Notification",
+            "node": "API Log Notification",
             "type": "main",
             "index": 0
           }
@@ -683,14 +717,14 @@
       "main": [
         [
           {
-            "node": "MySQL Log Notification",
+            "node": "API Log Notification",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Log Notification": {
+    "API Log Notification": {
       "main": [
         [
           {

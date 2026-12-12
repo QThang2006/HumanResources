@@ -28,24 +28,29 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT * FROM (SELECT c.id AS case_id, c.user_id, c.severity, c.status, c.crisis_flag, c.stress_days, u.full_name, COALESCE(d.name, 'Chưa phân phòng') AS dept_name, TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) AS age_hours, COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf01.manager_chat_id'), '') AS manager_chat_id, COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf01.hr_chat_id'), '') AS hr_chat_id, COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf01.director_chat_id'), (SELECT config_value FROM workflow_config WHERE config_key = 'wf01.hr_chat_id'), '') AS director_chat_id, CASE WHEN c.status = 'ESCALATED_L2' AND TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) >= COALESCE((SELECT CAST(config_value AS UNSIGNED) FROM workflow_config WHERE config_key = 'wf01.escalate_l3_hours'), 48) THEN 'ESCALATE_L3' WHEN c.status = 'OPEN' AND TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) >= COALESCE((SELECT CAST(config_value AS UNSIGNED) FROM workflow_config WHERE config_key = 'wf01.escalate_l2_hours'), 24) THEN 'ESCALATE_L2' WHEN c.status = 'OPEN' AND c.last_escalated_at IS NULL AND NOW() >= c.sla_due_at THEN 'REMIND' ELSE NULL END AS action FROM hr_cases c JOIN users u ON u.id = c.user_id LEFT JOIN departments d ON d.id = u.department_id WHERE c.status IN ('OPEN', 'ESCALATED_L2')) x WHERE x.action IS NOT NULL ORDER BY x.case_id;",
-        "options": {}
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/cases/overdue' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
       },
       "id": "3e396b8b-72a7-58d7-a137-440298dc2d7e",
-      "name": "MySQL Find Overdue Cases",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Find Overdue Cases",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         460,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput"
     },
     {
@@ -180,50 +185,70 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "UPDATE hr_cases SET status = CASE ? WHEN 'ESCALATE_L2' THEN 'ESCALATED_L2' WHEN 'ESCALATE_L3' THEN 'ESCALATED_L3' ELSE status END, last_escalated_at = NOW() WHERE id = ? AND ? = 1;",
+        "method": "PATCH",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/cases/' + $('API Find Overdue Cases').item.json.case_id + '/escalate' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ [ $('MySQL Find Overdue Cases').item.json.action, $('MySQL Find Overdue Cases').item.json.case_id, ($json.error ? 0 : 1) ] }}"
-        }
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: $('API Find Overdue Cases').item.json.action, delivered: $json.error ? 0 : 1 }) }}"
       },
       "id": "b420016d-7017-5f70-b459-3729056ca996",
-      "name": "MySQL Update Case",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Update Case",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1120,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_runs (run_id, workflow, trigger_type, finished_at, processed, succeeded, failed, status, details) VALUES (?, 'WF-01b', 'CRON', NOW(), ?, ?, ?, ?, ?);",
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/workflow-runs' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ (() => { const found = $('MySQL Find Overdue Cases').all().filter(i => i.json.case_id); const upd = $('MySQL Update Case').all(); const done = upd.filter(i => !i.json.error && Number(i.json.affectedRows) > 0).length; const processed = found.length; const failed = processed - done; const status = failed === 0 ? 'SUCCESS' : (done > 0 ? 'PARTIAL' : 'FAILED'); return ['wf01b-' + Date.now().toString(36), processed, done, failed, status, JSON.stringify({ actions: found.map(i => i.json.action + ':' + i.json.case_id) })]; })() }}"
-        }
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const found = $('API Find Overdue Cases').all().filter(i => i.json.case_id); const upd = $('API Update Case').all(); const done = upd.filter(i => !i.json.error && Number(i.json.affectedRows) > 0).length; const processed = found.length; const failed = processed - done; const status = failed === 0 ? 'SUCCESS' : (done > 0 ? 'PARTIAL' : 'FAILED'); return JSON.stringify({ runId: 'wf01b-' + Date.now().toString(36), workflow: 'WF-01b', triggerType: 'CRON', processed, succeeded: done, failed, status, details: { actions: found.map(i => i.json.action + ':' + i.json.case_id) } }); })() }}"
       },
       "id": "e49990b5-46bd-5f1b-a46e-1f2bd4ecec53",
-      "name": "MySQL Log Run",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Log Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1340,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "executeOnce": true,
       "onError": "continueRegularOutput"
     }
@@ -233,14 +258,14 @@
       "main": [
         [
           {
-            "node": "MySQL Find Overdue Cases",
+            "node": "API Find Overdue Cases",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Find Overdue Cases": {
+    "API Find Overdue Cases": {
       "main": [
         [
           {
@@ -273,7 +298,7 @@
       "main": [
         [
           {
-            "node": "MySQL Update Case",
+            "node": "API Update Case",
             "type": "main",
             "index": 0
           }
@@ -284,18 +309,18 @@
       "main": [
         [
           {
-            "node": "MySQL Update Case",
+            "node": "API Update Case",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Update Case": {
+    "API Update Case": {
       "main": [
         [
           {
-            "node": "MySQL Log Run",
+            "node": "API Log Run",
             "type": "main",
             "index": 0
           }

@@ -19,24 +19,29 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'common.admin_chat_id'), '') AS admin_chat_id;",
-        "options": {}
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/config/admin-chat' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
       },
       "id": "3f4530d5-ca0e-570f-84d8-5d64d66bf253",
-      "name": "MySQL Get Admin Chat",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Get Admin Chat",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         460,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
     },
@@ -55,31 +60,41 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_runs (run_id, workflow, trigger_type, finished_at, processed, succeeded, failed, status, details) VALUES (?, ?, ?, NOW(), 0, 0, 1, 'FAILED', ?);",
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/workflow-runs' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ [ $json.runId, $json.workflowName, $json.trigger, $json.details ] }}"
-        }
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ runId: $json.runId, workflow: $json.workflowName, triggerType: $json.trigger, processed: 0, succeeded: 0, failed: 1, status: 'FAILED', details: $json.details }) }}"
       },
       "id": "0cfd74d5-9084-5efc-96c7-4a61f2d523dd",
-      "name": "MySQL Log Error",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Log Error",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         900,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "chatId": "={{ $('MySQL Get Admin Chat').first().json.admin_chat_id }}",
+        "chatId": "={{ $('API Get Admin Chat').first().json.admin_chat_id }}",
         "text": "={{ $('Code Format Error').first().json.text }}",
         "additionalFields": {
           "parse_mode": "HTML",
@@ -111,14 +126,14 @@
       "main": [
         [
           {
-            "node": "MySQL Get Admin Chat",
+            "node": "API Get Admin Chat",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Get Admin Chat": {
+    "API Get Admin Chat": {
       "main": [
         [
           {
@@ -133,14 +148,14 @@
       "main": [
         [
           {
-            "node": "MySQL Log Error",
+            "node": "API Log Error",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Log Error": {
+    "API Log Error": {
       "main": [
         [
           {

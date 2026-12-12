@@ -28,26 +28,29 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT * FROM (SELECT DISTINCT u.id, u.full_name, COALESCE(NULLIF(uc.address, ''), (SELECT config_value FROM workflow_config WHERE config_key = 'wf02.default_chat_id'), '') AS chat_id, COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf02.workspace_url'), 'http://localhost:5173/workspace') AS workspace_url, COALESCE((SELECT config_value FROM workflow_config WHERE config_key IN ('wf02.wait_seconds')), '2') AS wait_seconds FROM notification_log r1 JOIN users u ON u.id = r1.user_id LEFT JOIN user_channels uc ON uc.user_id = u.id AND uc.channel = 'TELEGRAM' AND uc.is_active = 1 WHERE r1.workflow = 'WF-02' AND r1.notif_type = 'REMINDER_1' AND r1.status = 'SENT' AND r1.period_key = ? AND u.is_active = 1 AND COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf02.enabled'), '1') = '1' AND NOT EXISTS (SELECT 1 FROM employee_moods em WHERE em.user_id = u.id AND em.created_at >= CURDATE()) AND NOT EXISTS (SELECT 1 FROM notification_log r2 WHERE r2.workflow = 'WF-02' AND r2.notif_type = 'REMINDER_2' AND r2.user_id = u.id AND r2.period_key = ? AND r2.status = 'SENT')) x WHERE x.chat_id <> '';",
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/mood/second-reminder-users?periodKey=' + encodeURIComponent($now.toFormat('yyyy-MM-dd')) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ [ $now.toFormat('yyyy-MM-dd'), $now.toFormat('yyyy-MM-dd') ] }}"
+          "timeout": 15000
         }
       },
       "id": "4c023802-e3cb-5be7-bba8-84fed2b1a8bc",
-      "name": "MySQL Pending Users",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Pending Users",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         460,
         300
-      ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      }
+      ]
     },
     {
       "parameters": {
@@ -93,26 +96,36 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO notification_log (workflow, notif_type, user_id, period_key, channel, status, error_message, run_id) VALUES ('WF-02', 'REMINDER_2', ?, ?, 'TELEGRAM', ?, ?, ?) ON DUPLICATE KEY UPDATE status = VALUES(status), error_message = VALUES(error_message), run_id = VALUES(run_id), created_at = NOW();",
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/notifications/log' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ (() => { const j = $json || {}; const failed = !!j.error; return [$('Split In Batches').first().json.id, $now.toFormat('yyyy-MM-dd'), failed ? 'FAILED' : 'SENT', failed ? String((j.error && j.error.message) || j.error).slice(0, 480) : null, 'wf02b-' + $now.toFormat('yyyy-MM-dd')]; })() }}"
-        }
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const j = $json || {}; const failed = !!j.error; const d = $now.toFormat('yyyy-MM-dd'); return JSON.stringify({ workflow: 'WF-02', notifType: 'REMINDER_2', userId: $('Split In Batches').first().json.id, periodKey: d, channel: 'TELEGRAM', status: failed ? 'FAILED' : 'SENT', errorMessage: failed ? String((j.error && j.error.message) || j.error).slice(0, 480) : null, runId: 'wf02b-' + d }); })() }}"
       },
       "id": "77fe151c-464c-5633-bda5-0a162d3c2836",
-      "name": "MySQL Log Delivery",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Log Delivery",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1120,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput"
     },
     {
@@ -136,14 +149,14 @@
       "main": [
         [
           {
-            "node": "MySQL Pending Users",
+            "node": "API Pending Users",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Pending Users": {
+    "API Pending Users": {
       "main": [
         [
           {
@@ -170,14 +183,14 @@
       "main": [
         [
           {
-            "node": "MySQL Log Delivery",
+            "node": "API Log Delivery",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Log Delivery": {
+    "API Log Delivery": {
       "main": [
         [
           {

@@ -23,51 +23,61 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT COALESCE(d.name, 'Chưa phân phòng') AS dept_name, em.mood, COUNT(*) AS count, (SELECT COUNT(DISTINCT em2.user_id) FROM employee_moods em2 JOIN users u2 ON em2.user_id = u2.id WHERE COALESCE(u2.department_id, 0) = COALESCE(u.department_id, 0) AND em2.created_at >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY)) AS dept_people FROM employee_moods em JOIN users u ON em.user_id = u.id LEFT JOIN departments d ON u.department_id = d.id WHERE em.created_at >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY) GROUP BY dept_name, em.mood, u.department_id;",
-        "options": {}
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/morale/weekly-stats' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
       },
       "id": "a1c30e04-b7a4-4f04-a004-000000000002",
-      "name": "MySQL 7-Day Mood Stats",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API 7-Day Mood Stats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         680,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "alwaysOutputData": true
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT (SELECT COUNT(*) FROM onboarding_tasks t JOIN users u ON u.id = t.user_id WHERE t.is_completed = 0 AND u.is_active = 1 AND DATEDIFF(NOW(), u.created_at) > t.due_day) AS total_overdue_tasks, (SELECT COUNT(DISTINCT user_id) FROM employee_moods WHERE is_burnout_risk = 1 AND created_at >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY)) AS burnout_flags, (SELECT COUNT(*) FROM users WHERE role = 'EMPLOYEE' AND is_active = 1) AS active_employees, (SELECT COUNT(DISTINCT user_id) FROM employee_moods WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY)) AS participants, (SELECT COUNT(*) FROM employee_moods WHERE mood = 'GREAT' AND created_at >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) + 7 DAY) AND created_at < DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY)) AS prev_great, (SELECT COUNT(*) FROM employee_moods WHERE mood = 'NORMAL' AND created_at >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) + 7 DAY) AND created_at < DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY)) AS prev_normal, (SELECT COUNT(*) FROM employee_moods WHERE mood = 'STRESSED' AND created_at >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) + 7 DAY) AND created_at < DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY)) AS prev_stressed;",
-        "options": {}
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/morale/overdue-context' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
       },
       "id": "a1c30e04-b7a4-4f04-a004-000000000003",
-      "name": "MySQL Overdue Tasks Context",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Overdue Tasks Context",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         900,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "alwaysOutputData": true
     },
     {
       "parameters": {
-        "jsCode": "// WF-04 | Phân tích morale tuần (Thứ Hai -> hôm nay). KHÔNG bịa số liệu: thiếu dữ liệu -> hasEnoughData=false.\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst num = (v) => Number(v) || 0;\nconst pct = (v, t) => t > 0 ? Math.round((v / t) * 100) : 0;\nconst scoreOf = (g, n, s) => { const t = g + n + s; return t > 0 ? Math.round((g * 100 + n * 60 + s * 20) / t) : null; };\n\nlet cfg = {};\ntry { cfg = JSON.parse($('MySQL Load Config').first().json.cfg || '{}'); } catch (e) { cfg = {}; }\nconst MIN_GROUP_SIZE = Number(cfg['wf04.min_group_size'] || 3);       // số NGƯỜI tối thiểu của một phòng ban\nconst MIN_PARTICIPANTS = Number(cfg['wf04.min_participants'] || 3);   // số NGƯỜI check-in tối thiểu để công bố điểm\nconst ANOMALY_Z = Number(cfg['wf04.anomaly_z'] || 1.5);\nconst HOTSPOT_SCORE = 60, HOTSPOT_STRESSED_PCT = 40, LOW_PARTICIPATION_PCT = 60;\nconst telegramChatId = String(cfg['wf04.chat_id'] || '').trim();\nconst hrEmail = String(cfg['wf04.hr_email'] || '').trim();\n\nlet webhookInput = null;\ntry { webhookInput = $('Test Webhook Trigger').first()?.json?.body || null; } catch (e) { webhookInput = null; }\nconst isWebhook = webhookInput !== null;\nconst isMock = isWebhook && webhookInput.mock === true;   // dữ liệu thử chỉ khi gọi webhook đã xác thực VÀ bật cờ mock\nconst runId = 'wf04-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);\nconst weekStart = $now.minus({ days: $now.weekday - 1 }).toFormat('yyyy-MM-dd');\nconst c = $input.first().json || {};\n\nconst depts = {};\nlet G = 0, N = 0, S = 0;\nif (isMock) {\n  G = num(webhookInput.mockGreat || 12); N = num(webhookInput.mockNormal || 6); S = num(webhookInput.mockStressed || 2);\n  depts[webhookInput.mockDept || 'Kỹ Thuật & AI'] = { g: G, n: N, s: S, people: 10 };\n  depts['Kinh Doanh & CSKH'] = { g: 8, n: 4, s: 1, people: 6 };\n  G += 8; N += 4; S += 1;\n} else {\n  const rows = $('MySQL 7-Day Mood Stats').all().map(i => i.json).filter(r => r.dept_name && r.mood);\n  for (const r of rows) {\n    const k = r.dept_name, cnt = num(r.count);\n    depts[k] = depts[k] || { g: 0, n: 0, s: 0, people: 0 };\n    depts[k].people = Math.max(depts[k].people, num(r.dept_people));\n    if (r.mood === 'GREAT') { depts[k].g += cnt; G += cnt; }\n    else if (r.mood === 'NORMAL') { depts[k].n += cnt; N += cnt; }\n    else if (r.mood === 'STRESSED') { depts[k].s += cnt; S += cnt; }\n  }\n}\n\nconst total = G + N + S;\nconst participants = isMock ? total : num(c.participants);\nconst activeEmployees = num(c.active_employees);\nconst hasEnoughData = total > 0 && participants >= MIN_PARTICIPANTS;\n\nconst base = { isMock, runId, trigger: isWebhook ? 'WEBHOOK' : 'CRON', weekStart, participants, activeEmployees,\n  minParticipants: MIN_PARTICIPANTS, telegramChatId, hrEmail };\n\nif (!hasEnoughData) {\n  return [{ json: { ...base, hasEnoughData: false, hasHotspots: false, hotspots: [], totalCheckins: total,\n    reason: 'Chưa đủ dữ liệu: cần tối thiểu ' + MIN_PARTICIPANTS + ' người check-in, hiện có ' + participants + '.' } }];\n}\n\nconst score = scoreOf(G, N, S);\n\n// Tuần trước: ưu tiên bảng morale_reports, nếu chưa có thì tính từ employee_moods tuần trước. Không có -> null (không dùng số giả).\nconst prevRows = $('MySQL Previous Weeks').all().map(i => i.json).filter(r => r.company_score !== null && r.company_score !== undefined && r.week_start);\nconst history = prevRows.map(r => Number(r.company_score)).filter(v => !Number.isNaN(v));\nlet prevScore = null;\nif (isMock && webhookInput.mockPrevScore !== undefined) prevScore = num(webhookInput.mockPrevScore);\nelse if (history.length) prevScore = history[0];\nelse {\n  const ps = scoreOf(num(c.prev_great), num(c.prev_normal), num(c.prev_stressed));\n  prevScore = ps;   // null nếu tuần trước không có check-in\n}\nconst delta = (score !== null && prevScore !== null) ? score - prevScore : null;\n\n// Phát hiện bất thường so với trung bình các tuần đã lưu (cần >= 3 tuần)\nlet trend = { weeks: history.length, mean: null, sd: null, z: null, isAnomaly: false };\nif (history.length >= 3) {\n  const mean = history.reduce((a, b) => a + b, 0) / history.length;\n  const sd = Math.sqrt(history.reduce((a, b) => a + (b - mean) ** 2, 0) / history.length);\n  const z = sd > 0 ? (score - mean) / sd : 0;\n  trend = { weeks: history.length, mean: Math.round(mean * 10) / 10, sd: Math.round(sd * 10) / 10, z: Math.round(z * 100) / 100, isAnomaly: Math.abs(z) >= ANOMALY_Z };\n}\n\nconst participationPct = activeEmployees > 0 ? Math.min(100, Math.round((participants / activeEmployees) * 100)) : null;\nconst overdue = num(c.total_overdue_tasks);\nconst burnoutFlags = num(c.burnout_flags);\n\nconst list = Object.keys(depts).map(name => {\n  const d = depts[name], t = d.g + d.n + d.s;\n  return { name, t, people: d.people, score: scoreOf(d.g, d.n, d.s), g: pct(d.g, t), n: pct(d.n, t), s: pct(d.s, t) };\n}).sort((a, b) => (a.score ?? 101) - (b.score ?? 101));\n\nconst hotspots = [], htmlLines = [], plainLines = [];\nfor (const d of list) {\n  if (d.people < MIN_GROUP_SIZE) {   // k-anonymity theo số NGƯỜI, không theo số lượt check-in\n    htmlLines.push('• <b>' + esc(d.name) + ':</b> chưa đủ dữ liệu (dưới ' + MIN_GROUP_SIZE + ' người check-in, ẩn để bảo mật)');\n    plainLines.push('- ' + d.name + ': chưa đủ dữ liệu');\n    continue;\n  }\n  const hot = d.score < HOTSPOT_SCORE || d.s >= HOTSPOT_STRESSED_PCT;\n  if (hot) hotspots.push(d.name);\n  htmlLines.push('• <b>' + esc(d.name) + ':</b> Morale ' + d.score + '/100 (😊 ' + d.g + '% | 😐 ' + d.n + '% | 😫 ' + d.s + '%)' + (hot ? ' ⚠️' : ''));\n  plainLines.push('- ' + d.name + ': Morale ' + d.score + '/100, vui ' + d.g + '%, bình thường ' + d.n + '%, căng thẳng ' + d.s + '%' + (hot ? ' [ĐIỂM NÓNG]' : ''));\n}\n\nconst lowPart = participationPct !== null && participationPct < LOW_PARTICIPATION_PCT;\n\nconst aiPrompt = [\n  'Bạn là chuyên gia tư vấn quản trị nhân sự & văn hóa doanh nghiệp cấp cao. Dựa trên số liệu tuần này (Thứ Hai đến hôm nay):',\n  '- Điểm Morale toàn công ty: ' + score + '/100' + (prevScore !== null ? ' (tuần trước ' + prevScore + ', thay đổi ' + (delta >= 0 ? '+' : '') + delta + ')' : ' (chưa có dữ liệu tuần trước)'),\n  trend.mean !== null ? ('- Trung bình ' + trend.weeks + ' tuần đã lưu: ' + trend.mean + (trend.isAnomaly ? ' (tuần này lệch bất thường so với lịch sử)' : ' (trong biên độ bình thường)')) : '- Chưa đủ lịch sử để so sánh xu hướng dài hạn.',\n  '- Tỷ lệ cảm xúc: ' + pct(G, total) + '% vui vẻ, ' + pct(N, total) + '% bình thường, ' + pct(S, total) + '% căng thẳng (' + total + ' lượt check-in)',\n  '- Tham gia check-in: ' + participants + ' người' + (participationPct !== null ? ' (' + participationPct + '% trên ' + activeEmployees + ' nhân sự)' : ''),\n  '- Nhiệm vụ onboarding đang quá hạn: ' + overdue,\n  '- Số nhân viên có cờ nguy cơ kiệt sức trong tuần: ' + burnoutFlags,\n  '- Chi tiết phòng ban:', plainLines.join('\\n'), '',\n  'Viết bản tin quản trị bằng tiếng Việt, văn bản thuần (KHÔNG HTML, KHÔNG Markdown, KHÔNG emoji), gồm 4 phần ngắn gọn:',\n  '1) Tóm tắt nhịp đập tinh thần toàn công ty trong 2 câu.',\n  '2) Cảnh báo điểm nóng: phòng ban nào cần lưu ý và vì sao (nếu không có thì ghi rõ không có).',\n  '3) Đề xuất đúng 2 hành động cụ thể cho tuần tới.',\n  '4) Một câu chúc cuối tuần ấm áp.',\n  'Chỉ dùng số liệu được cung cấp, tuyệt đối không bịa thêm số liệu.'\n].join('\\n');\n\nreturn [{ json: { ...base,\n  hasEnoughData: true, totalCheckins: total, score, prevScore, delta, trend,\n  greatPct: pct(G, total), normalPct: pct(N, total), stressedPct: pct(S, total),\n  participationPct, lowParticipation: lowPart, overdueTasks: overdue, burnoutFlags,\n  hotspots, hasHotspots: hotspots.length > 0,\n  deptLinesHtml: htmlLines.join('\\n'), deptLinesPlain: plainLines.join('\\n'), aiPrompt,\n  chartLabels: prevRows.map(r => String(r.week_start).slice(0, 10)).reverse().concat([weekStart]),\n  chartValues: history.slice().reverse().concat([score])\n} }];"
+        "jsCode": "// WF-04 | Phân tích morale tuần (Thứ Hai -> hôm nay). KHÔNG bịa số liệu: thiếu dữ liệu -> hasEnoughData=false.\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst num = (v) => Number(v) || 0;\nconst pct = (v, t) => t > 0 ? Math.round((v / t) * 100) : 0;\nconst scoreOf = (g, n, s) => { const t = g + n + s; return t > 0 ? Math.round((g * 100 + n * 60 + s * 20) / t) : null; };\n\nlet cfg = {};\ntry { cfg = JSON.parse($('API Load Config').first().json.cfg || '{}'); } catch (e) { cfg = {}; }\nconst MIN_GROUP_SIZE = Number(cfg['wf04.min_group_size'] || 3);       // số NGƯỜI tối thiểu của một phòng ban\nconst MIN_PARTICIPANTS = Number(cfg['wf04.min_participants'] || 3);   // số NGƯỜI check-in tối thiểu để công bố điểm\nconst ANOMALY_Z = Number(cfg['wf04.anomaly_z'] || 1.5);\nconst HOTSPOT_SCORE = 60, HOTSPOT_STRESSED_PCT = 40, LOW_PARTICIPATION_PCT = 60;\nconst telegramChatId = String(cfg['wf04.chat_id'] || '').trim();\nconst hrEmail = String(cfg['wf04.hr_email'] || '').trim();\n\nlet webhookInput = null;\ntry { webhookInput = $('Test Webhook Trigger').first()?.json?.body || null; } catch (e) { webhookInput = null; }\nconst isWebhook = webhookInput !== null;\nconst isMock = isWebhook && webhookInput.mock === true;   // dữ liệu thử chỉ khi gọi webhook đã xác thực VÀ bật cờ mock\nconst runId = 'wf04-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);\nconst weekStart = $now.minus({ days: $now.weekday - 1 }).toFormat('yyyy-MM-dd');\nconst c = $input.first().json || {};\n\nconst depts = {};\nlet G = 0, N = 0, S = 0;\nif (isMock) {\n  G = num(webhookInput.mockGreat || 12); N = num(webhookInput.mockNormal || 6); S = num(webhookInput.mockStressed || 2);\n  depts[webhookInput.mockDept || 'Kỹ Thuật & AI'] = { g: G, n: N, s: S, people: 10 };\n  depts['Kinh Doanh & CSKH'] = { g: 8, n: 4, s: 1, people: 6 };\n  G += 8; N += 4; S += 1;\n} else {\n  const rows = $('API 7-Day Mood Stats').all().map(i => i.json).filter(r => r.dept_name && r.mood);\n  for (const r of rows) {\n    const k = r.dept_name, cnt = num(r.count);\n    depts[k] = depts[k] || { g: 0, n: 0, s: 0, people: 0 };\n    depts[k].people = Math.max(depts[k].people, num(r.dept_people));\n    if (r.mood === 'GREAT') { depts[k].g += cnt; G += cnt; }\n    else if (r.mood === 'NORMAL') { depts[k].n += cnt; N += cnt; }\n    else if (r.mood === 'STRESSED') { depts[k].s += cnt; S += cnt; }\n  }\n}\n\nconst total = G + N + S;\nconst participants = isMock ? total : num(c.participants);\nconst activeEmployees = num(c.active_employees);\nconst hasEnoughData = total > 0 && participants >= MIN_PARTICIPANTS;\n\nconst base = { isMock, runId, trigger: isWebhook ? 'WEBHOOK' : 'CRON', weekStart, participants, activeEmployees,\n  minParticipants: MIN_PARTICIPANTS, telegramChatId, hrEmail };\n\nif (!hasEnoughData) {\n  return [{ json: { ...base, hasEnoughData: false, hasHotspots: false, hotspots: [], totalCheckins: total,\n    reason: 'Chưa đủ dữ liệu: cần tối thiểu ' + MIN_PARTICIPANTS + ' người check-in, hiện có ' + participants + '.' } }];\n}\n\nconst score = scoreOf(G, N, S);\n\n// Tuần trước: ưu tiên bảng morale_reports, nếu chưa có thì tính từ employee_moods tuần trước. Không có -> null (không dùng số giả).\nconst prevRows = $('API Previous Weeks').all().map(i => i.json).filter(r => r.company_score !== null && r.company_score !== undefined && r.week_start);\nconst history = prevRows.map(r => Number(r.company_score)).filter(v => !Number.isNaN(v));\nlet prevScore = null;\nif (isMock && webhookInput.mockPrevScore !== undefined) prevScore = num(webhookInput.mockPrevScore);\nelse if (history.length) prevScore = history[0];\nelse {\n  const ps = scoreOf(num(c.prev_great), num(c.prev_normal), num(c.prev_stressed));\n  prevScore = ps;   // null nếu tuần trước không có check-in\n}\nconst delta = (score !== null && prevScore !== null) ? score - prevScore : null;\n\n// Phát hiện bất thường so với trung bình các tuần đã lưu (cần >= 3 tuần)\nlet trend = { weeks: history.length, mean: null, sd: null, z: null, isAnomaly: false };\nif (history.length >= 3) {\n  const mean = history.reduce((a, b) => a + b, 0) / history.length;\n  const sd = Math.sqrt(history.reduce((a, b) => a + (b - mean) ** 2, 0) / history.length);\n  const z = sd > 0 ? (score - mean) / sd : 0;\n  trend = { weeks: history.length, mean: Math.round(mean * 10) / 10, sd: Math.round(sd * 10) / 10, z: Math.round(z * 100) / 100, isAnomaly: Math.abs(z) >= ANOMALY_Z };\n}\n\nconst participationPct = activeEmployees > 0 ? Math.min(100, Math.round((participants / activeEmployees) * 100)) : null;\nconst overdue = num(c.total_overdue_tasks);\nconst burnoutFlags = num(c.burnout_flags);\n\nconst list = Object.keys(depts).map(name => {\n  const d = depts[name], t = d.g + d.n + d.s;\n  return { name, t, people: d.people, score: scoreOf(d.g, d.n, d.s), g: pct(d.g, t), n: pct(d.n, t), s: pct(d.s, t) };\n}).sort((a, b) => (a.score ?? 101) - (b.score ?? 101));\n\nconst hotspots = [], htmlLines = [], plainLines = [];\nfor (const d of list) {\n  if (d.people < MIN_GROUP_SIZE) {   // k-anonymity theo số NGƯỜI, không theo số lượt check-in\n    htmlLines.push('• <b>' + esc(d.name) + ':</b> chưa đủ dữ liệu (dưới ' + MIN_GROUP_SIZE + ' người check-in, ẩn để bảo mật)');\n    plainLines.push('- ' + d.name + ': chưa đủ dữ liệu');\n    continue;\n  }\n  const hot = d.score < HOTSPOT_SCORE || d.s >= HOTSPOT_STRESSED_PCT;\n  if (hot) hotspots.push(d.name);\n  htmlLines.push('• <b>' + esc(d.name) + ':</b> Morale ' + d.score + '/100 (😊 ' + d.g + '% | 😐 ' + d.n + '% | 😫 ' + d.s + '%)' + (hot ? ' ⚠️' : ''));\n  plainLines.push('- ' + d.name + ': Morale ' + d.score + '/100, vui ' + d.g + '%, bình thường ' + d.n + '%, căng thẳng ' + d.s + '%' + (hot ? ' [ĐIỂM NÓNG]' : ''));\n}\n\nconst lowPart = participationPct !== null && participationPct < LOW_PARTICIPATION_PCT;\n\nconst aiPrompt = [\n  'Bạn là chuyên gia tư vấn quản trị nhân sự & văn hóa doanh nghiệp cấp cao. Dựa trên số liệu tuần này (Thứ Hai đến hôm nay):',\n  '- Điểm Morale toàn công ty: ' + score + '/100' + (prevScore !== null ? ' (tuần trước ' + prevScore + ', thay đổi ' + (delta >= 0 ? '+' : '') + delta + ')' : ' (chưa có dữ liệu tuần trước)'),\n  trend.mean !== null ? ('- Trung bình ' + trend.weeks + ' tuần đã lưu: ' + trend.mean + (trend.isAnomaly ? ' (tuần này lệch bất thường so với lịch sử)' : ' (trong biên độ bình thường)')) : '- Chưa đủ lịch sử để so sánh xu hướng dài hạn.',\n  '- Tỷ lệ cảm xúc: ' + pct(G, total) + '% vui vẻ, ' + pct(N, total) + '% bình thường, ' + pct(S, total) + '% căng thẳng (' + total + ' lượt check-in)',\n  '- Tham gia check-in: ' + participants + ' người' + (participationPct !== null ? ' (' + participationPct + '% trên ' + activeEmployees + ' nhân sự)' : ''),\n  '- Nhiệm vụ onboarding đang quá hạn: ' + overdue,\n  '- Số nhân viên có cờ nguy cơ kiệt sức trong tuần: ' + burnoutFlags,\n  '- Chi tiết phòng ban:', plainLines.join('\\n'), '',\n  'Viết bản tin quản trị bằng tiếng Việt, văn bản thuần (KHÔNG HTML, KHÔNG Markdown, KHÔNG emoji), gồm 4 phần ngắn gọn:',\n  '1) Tóm tắt nhịp đập tinh thần toàn công ty trong 2 câu.',\n  '2) Cảnh báo điểm nóng: phòng ban nào cần lưu ý và vì sao (nếu không có thì ghi rõ không có).',\n  '3) Đề xuất đúng 2 hành động cụ thể cho tuần tới.',\n  '4) Một câu chúc cuối tuần ấm áp.',\n  'Chỉ dùng số liệu được cung cấp, tuyệt đối không bịa thêm số liệu.'\n].join('\\n');\n\nreturn [{ json: { ...base,\n  hasEnoughData: true, totalCheckins: total, score, prevScore, delta, trend,\n  greatPct: pct(G, total), normalPct: pct(N, total), stressedPct: pct(S, total),\n  participationPct, lowParticipation: lowPart, overdueTasks: overdue, burnoutFlags,\n  hotspots, hasHotspots: hotspots.length > 0,\n  deptLinesHtml: htmlLines.join('\\n'), deptLinesPlain: plainLines.join('\\n'), aiPrompt,\n  chartLabels: prevRows.map(r => String(r.week_start).slice(0, 10)).reverse().concat([weekStart]),\n  chartValues: history.slice().reverse().concat([score])\n} }];"
       },
       "id": "a1c30e04-b7a4-4f04-a004-000000000004",
       "name": "Morale Analytics Engine",
@@ -249,31 +259,41 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO morale_reports (week_start, company_score, total_checkins, participation_pct, great_pct, normal_pct, stressed_pct, overdue_tasks, burnout_flags, ai_summary, hotspot_count) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM DUAL WHERE ? = 0 ON DUPLICATE KEY UPDATE company_score = VALUES(company_score), total_checkins = VALUES(total_checkins), participation_pct = VALUES(participation_pct), great_pct = VALUES(great_pct), normal_pct = VALUES(normal_pct), stressed_pct = VALUES(stressed_pct), overdue_tasks = VALUES(overdue_tasks), burnout_flags = VALUES(burnout_flags), ai_summary = VALUES(ai_summary), hotspot_count = VALUES(hotspot_count);",
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/morale/archive' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ (() => { const e = $('Morale Analytics Engine').first().json; let ai = null; try { ai = String($('AI Executive Strategic Advisor').first().json.text || '').slice(0, 4000) || null; } catch (x) { ai = null; } return [e.weekStart, e.score, e.totalCheckins, e.participationPct, e.greatPct, e.normalPct, e.stressedPct, e.overdueTasks, e.burnoutFlags, ai, e.hotspots.length, e.isMock ? 1 : 0]; })() }}"
-        }
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const e = $('Morale Analytics Engine').first().json; let ai = null; try { ai = String($('AI Executive Strategic Advisor').first().json.text || '').slice(0, 4000) || null; } catch (x) { ai = null; } return JSON.stringify({ weekStart: e.weekStart, companyScore: e.score, totalCheckins: e.totalCheckins, participationPct: e.participationPct, greatPct: e.greatPct, normalPct: e.normalPct, stressedPct: e.stressedPct, overdueTasks: e.overdueTasks, burnoutFlags: e.burnoutFlags, aiSummary: ai, hotspotCount: e.hotspots.length, isMock: e.isMock ? 1 : 0 }); })() }}"
       },
       "id": "a1c30e04-b7a4-4f04-a004-000000000012",
-      "name": "MySQL Archive Morale Metrics",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Archive Morale Metrics",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         3320,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "jsCode": "// WF-04 | Summary Audit Logger: gom kết quả thật của lượt chạy để ghi workflow_runs\nconst e = $('Morale Analytics Engine').first().json;\nconst ran = (n) => { try { return $(n).isExecuted; } catch (x) { return false; } };\nconst okOf = (n) => { try { if (!ran(n)) return null; const j = $(n).first().json || {}; return !j.error; } catch (x) { return null; } };\n\nlet checks;\nif (!e.hasEnoughData) {\n  checks = { notice: okOf('Telegram Insufficient Data Notice') };\n} else {\n  checks = {\n    telegram: okOf('Telegram Hotspot Warning') ?? okOf('Telegram Management Digest'),\n    email: okOf('Email HR Director Report'),\n    chart: okOf('Telegram Send Chart'),\n    archive: e.isMock ? null : okOf('MySQL Archive Morale Metrics')\n  };\n}\nconst vals = Object.values(checks).filter(v => v !== null);\nconst succeeded = vals.filter(v => v === true).length;\nconst failed = vals.filter(v => v === false).length;\nconst status = !e.hasEnoughData ? 'SKIPPED' : (failed === 0 ? 'SUCCESS' : (succeeded > 0 ? 'PARTIAL' : 'FAILED'));\nreturn [{ json: {\n  runId: e.runId, trigger: e.trigger, processed: vals.length, succeeded, failed, status,\n  details: JSON.stringify({ weekStart: e.weekStart, score: e.score ?? null, participants: e.participants, hotspots: (e.hotspots || []).length, isMock: e.isMock, checks }),\n  archivedAt: new Date().toISOString()\n} }];"
+        "jsCode": "// WF-04 | Summary Audit Logger: gom kết quả thật của lượt chạy để ghi workflow_runs\nconst e = $('Morale Analytics Engine').first().json;\nconst ran = (n) => { try { return $(n).isExecuted; } catch (x) { return false; } };\nconst okOf = (n) => { try { if (!ran(n)) return null; const j = $(n).first().json || {}; return !j.error; } catch (x) { return null; } };\n\nlet checks;\nif (!e.hasEnoughData) {\n  checks = { notice: okOf('Telegram Insufficient Data Notice') };\n} else {\n  checks = {\n    telegram: okOf('Telegram Hotspot Warning') ?? okOf('Telegram Management Digest'),\n    email: okOf('Email HR Director Report'),\n    chart: okOf('Telegram Send Chart'),\n    archive: e.isMock ? null : okOf('API Archive Morale Metrics')\n  };\n}\nconst vals = Object.values(checks).filter(v => v !== null);\nconst succeeded = vals.filter(v => v === true).length;\nconst failed = vals.filter(v => v === false).length;\nconst status = !e.hasEnoughData ? 'SKIPPED' : (failed === 0 ? 'SUCCESS' : (succeeded > 0 ? 'PARTIAL' : 'FAILED'));\nreturn [{ json: {\n  runId: e.runId, trigger: e.trigger, processed: vals.length, succeeded, failed, status,\n  details: JSON.stringify({ weekStart: e.weekStart, score: e.score ?? null, participants: e.participants, hotspots: (e.hotspots || []).length, isMock: e.isMock, checks }),\n  archivedAt: new Date().toISOString()\n} }];"
       },
       "id": "a1c30e04-b7a4-4f04-a004-000000000013",
       "name": "Summary Audit Logger",
@@ -310,49 +330,57 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT CAST(JSON_OBJECTAGG(config_key, config_value) AS CHAR) AS cfg FROM workflow_config WHERE config_key LIKE 'wf04.%';",
-        "options": {}
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/config?prefixes=wf04.' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
       },
       "id": "0e3a5fc0-30f2-5bf9-8a5a-e053101e49ab",
-      "name": "MySQL Load Config",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Load Config",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         460,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "SELECT week_start, company_score FROM morale_reports WHERE week_start < ? AND company_score IS NOT NULL ORDER BY week_start DESC LIMIT 4;",
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/morale/previous-weeks?beforeWeekStart=' + encodeURIComponent($now.minus({ days: $now.weekday - 1 }).toFormat('yyyy-MM-dd')) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ [ $now.minus({ days: $now.weekday - 1 }).toFormat('yyyy-MM-dd') ] }}"
+          "timeout": 15000
         }
       },
       "id": "7a8a275a-06e2-53fd-8c16-5e9edb4d9452",
-      "name": "MySQL Previous Weeks",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Previous Weeks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1120,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
     },
@@ -422,7 +450,7 @@
     {
       "parameters": {
         "method": "GET",
-        "url": "={{ (() => { try { return (JSON.parse($('MySQL Load Config').first().json.cfg || '{}')['wf04.quickchart_url'] || 'http://localhost:3400') + '/chart'; } catch (e) { return 'http://localhost:3400/chart'; } })() }}",
+        "url": "={{ (() => { try { return (JSON.parse($('API Load Config').first().json.cfg || '{}')['wf04.quickchart_url'] || 'http://localhost:3400') + '/chart'; } catch (e) { return 'http://localhost:3400/chart'; } })() }}",
         "sendQuery": true,
         "queryParameters": {
           "parameters": [
@@ -492,26 +520,36 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "INSERT INTO workflow_runs (run_id, workflow, trigger_type, finished_at, processed, succeeded, failed, status, details) VALUES (?, 'WF-04', ?, NOW(), ?, ?, ?, ?, ?);",
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/workflow-runs' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
         "options": {
-          "queryReplacement": "={{ [ $json.runId, $json.trigger, $json.processed, $json.succeeded, $json.failed, $json.status, $json.details ] }}"
-        }
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ runId: $json.runId, workflow: 'WF-04', triggerType: $json.trigger, processed: $json.processed, succeeded: $json.succeeded, failed: $json.failed, status: $json.status, details: $json.details }) }}"
       },
       "id": "64f062c4-18fc-5016-be4e-c1f26df25aa5",
-      "name": "MySQL Log Run",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "API Log Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         3760,
         300
       ],
-      "credentials": {
-        "mySql": {
-          "id": "hVFuUZOZqBxSICn4",
-          "name": "MySQL account"
-        }
-      },
       "onError": "continueRegularOutput"
     }
   ],
@@ -520,7 +558,7 @@
       "main": [
         [
           {
-            "node": "MySQL Load Config",
+            "node": "API Load Config",
             "type": "main",
             "index": 0
           }
@@ -531,47 +569,47 @@
       "main": [
         [
           {
-            "node": "MySQL Load Config",
+            "node": "API Load Config",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Load Config": {
+    "API Load Config": {
       "main": [
         [
           {
-            "node": "MySQL 7-Day Mood Stats",
+            "node": "API 7-Day Mood Stats",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL 7-Day Mood Stats": {
+    "API 7-Day Mood Stats": {
       "main": [
         [
           {
-            "node": "MySQL Overdue Tasks Context",
+            "node": "API Overdue Tasks Context",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Overdue Tasks Context": {
+    "API Overdue Tasks Context": {
       "main": [
         [
           {
-            "node": "MySQL Previous Weeks",
+            "node": "API Previous Weeks",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Previous Weeks": {
+    "API Previous Weeks": {
       "main": [
         [
           {
@@ -721,14 +759,14 @@
       "main": [
         [
           {
-            "node": "MySQL Archive Morale Metrics",
+            "node": "API Archive Morale Metrics",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "MySQL Archive Morale Metrics": {
+    "API Archive Morale Metrics": {
       "main": [
         [
           {
@@ -743,7 +781,7 @@
       "main": [
         [
           {
-            "node": "MySQL Log Run",
+            "node": "API Log Run",
             "type": "main",
             "index": 0
           }

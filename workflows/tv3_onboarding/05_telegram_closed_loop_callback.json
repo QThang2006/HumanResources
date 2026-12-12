@@ -1,0 +1,282 @@
+{
+  "id": "TV3WF05ClosedLoop",
+  "name": "[TV3] WF-05: Telegram Closed-Loop 2-Way Actions (Mood Check-in & Burnout Resolve)",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "a1c30e05-b7a4-4f05-a005-000000000001",
+      "name": "Telegram Callback Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// WF-05 | Parse callback_data tu nut bam Telegram\n// Dinh dang 1: mood:<userId>:<GREAT|NORMAL|STRESSED>\n// Dinh dang 2: resolve_burnout:<moodId>:<managerId>\nconst cb = $input.first().json.callback_query || {};\nconst data = String(cb.data || '').trim();\nconst parts = data.split(':');\nconst action = parts[0] || 'unknown';\n\nconst BACKEND_URL = $env.HR_BACKEND_URL || 'http://host.docker.internal:3001/api';\nconst AUTOMATION_SECRET = $env.N8N_AUTOMATION_SECRET || 'hr-automation-secret';\n\nconst base = {\n  action,\n  callbackQueryId: cb.id || '',\n  chatId: String(cb.message?.chat?.id || ''),\n  messageId: cb.message?.message_id || null,\n  originalText: cb.message?.text || '',\n  telegramUser: cb.from?.first_name || 'Người dùng',\n  backendUrl: BACKEND_URL,\n  automationSecret: AUTOMATION_SECRET\n};\n\nif (action === 'mood' && parts.length >= 3) {\n  return [{ json: { ...base, userId: Number(parts[1]), mood: parts[2].toUpperCase() } }];\n}\n\nif (action === 'resolve_burnout' && parts.length >= 2) {\n  return [{ json: { ...base, moodId: Number(parts[1]), managerId: parts[2] ? Number(parts[2]) : null } }];\n}\n\nreturn [{ json: { ...base, action: 'unknown' } }];"
+      },
+      "id": "a1c30e05-b7a4-4f05-a005-000000000002",
+      "name": "Parse Telegram Callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "wf05-cond-mood",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "mood",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "MOOD_CHECKIN"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "wf05-cond-resolve",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "resolve_burnout",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "RESOLVE_BURNOUT"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1c30e05-b7a4-4f05-a005-000000000003",
+      "name": "Switch Callback Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.backendUrl }}/onboarding/automation/mood-checkin",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $json.automationSecret }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ userId: $json.userId, mood: $json.mood, source: 'Telegram Inline Button' }) }}",
+        "options": {}
+      },
+      "id": "a1c30e05-b7a4-4f05-a005-000000000004",
+      "name": "Backend API Mood Check-in",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $json.backendUrl }}/onboarding/automation/burnout/{{ $json.moodId }}/resolve",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $json.automationSecret }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ managerId: $json.managerId, note: 'Đã xác nhận hẹn lịch 1-on-1 qua nút Telegram Closed-Loop.' }) }}",
+        "options": {}
+      },
+      "id": "a1c30e05-b7a4-4f05-a005-000000000005",
+      "name": "Backend API Resolve Burnout",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse Telegram Callback').first().json.chatId }}",
+        "text": "={{ $json.alreadyCheckedIn ? 'ℹ️ ' + $json.message : '✅ <b>Check-in thành công qua Telegram!</b>\\n' + $json.message + '\\nDữ liệu đã đồng bộ trực tiếp lên Workspace.' }}",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "a1c30e05-b7a4-4f05-a005-000000000006",
+      "name": "Telegram Confirm Mood",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1240,
+        180
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse Telegram Callback').first().json.chatId }}",
+        "text": "={{ '🟢 <b>ĐÃ XÁC NHẬN CAN THIỆP 1-ON-1!</b>\\n' + ($json.message || 'Cảnh báo Burnout đã được đánh dấu đã xử lý trên hệ thống HR.') }}",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "a1c30e05-b7a4-4f05-a005-000000000007",
+      "name": "Telegram Confirm Resolve",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1240,
+        420
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Callback Trigger": {
+      "main": [
+        [
+          {
+            "node": "Parse Telegram Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Telegram Callback": {
+      "main": [
+        [
+          {
+            "node": "Switch Callback Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch Callback Action": {
+      "main": [
+        [
+          {
+            "node": "Backend API Mood Check-in",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Backend API Resolve Burnout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Backend API Mood Check-in": {
+      "main": [
+        [
+          {
+            "node": "Telegram Confirm Mood",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Backend API Resolve Burnout": {
+      "main": [
+        [
+          {
+            "node": "Telegram Confirm Resolve",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

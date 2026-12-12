@@ -34,6 +34,10 @@ import {
   CreateOnboardingTaskDto,
   UpdateOnboardingTaskDto,
 } from './dto/onboarding-task.dto';
+import {
+  CopilotToolActionResult,
+  detectCopilotToolIntent,
+} from './copilot-agent';
 import { getTrainingCourseDetails } from '../training/training-course-history';
 import { parseTrainingDueDate } from '../training/training-due-date';
 import { canReadDocument, readableDocumentVisibilities, redactDocumentHistory } from '../documents/document-access';
@@ -1247,6 +1251,121 @@ export class OnboardingService {
 
     const sourceAccess = await this.docRepository.find({ select: { id: true, title: true, visibility: true } });
     const recentHistory = redactDocumentHistory([...recentHistoryDesc].reverse(), sourceAccess, user?.role);
+
+    // 1B. Agentic Tool Calling: thực thi hành động thật khi nhân viên yêu cầu bằng ngôn ngữ tự nhiên
+    const pendingTasks =
+      this.taskRepository && typeof this.taskRepository.find === 'function'
+        ? await this.taskRepository.find({
+            where: { userId, isCompleted: false },
+            order: { dueDay: 'ASC', id: 'ASC' },
+          })
+        : [];
+
+    const detectedIntent = detectCopilotToolIntent(message, pendingTasks);
+    if (detectedIntent) {
+      if (detectedIntent.type === 'COMPLETE_TASK') {
+        const nowCompleted = new Date();
+        for (const task of detectedIntent.matchedTasks) {
+          task.isCompleted = true;
+          task.completedAt = nowCompleted;
+        }
+        await this.taskRepository.save(detectedIntent.matchedTasks);
+        const progress = await this.computeTaskProgress(userId);
+        const taskTitles = detectedIntent.matchedTasks.map((t) => t.title);
+        const toolAction: CopilotToolActionResult = {
+          type: 'COMPLETE_TASK',
+          status: 'EXECUTED',
+          summary: `Đã tự động đánh dấu hoàn thành ${taskTitles.length} nhiệm vụ (${progress.completedTasks}/${progress.totalTasks} — ${progress.progressPercent}%)`,
+          taskIds: detectedIntent.matchedTasks.map((t) => t.id),
+          taskTitles,
+          ...progress,
+        };
+
+        const reply = [
+          `Chào bạn ${user?.fullName || 'Nhân sự'}, tôi đã tự động cập nhật lộ trình thử việc giúp bạn!`,
+          '',
+          '**Nhiệm vụ vừa hoàn thành:**',
+          ...taskTitles.map((title) => `- ✅ ${title}`),
+          '',
+          `📊 **Tiến độ thử việc hiện tại:** ${progress.completedTasks}/${progress.totalTasks} nhiệm vụ (**${progress.progressPercent}%**).`,
+          'Chúc bạn tiếp tục làm việc hiệu quả!',
+        ].join('\n');
+
+        await this.saveCopilotExchange(userId, message, reply, []);
+        this.logger.log(
+          `⚡ Agentic Copilot executed COMPLETE_TASK: userId=${userId}, tasks=[${toolAction.taskIds?.join(',')}]`,
+        );
+
+        return {
+          userId,
+          reply,
+          sourceDocuments: [],
+          toolActionExecuted: toolAction,
+        };
+      }
+
+      if (detectedIntent.type === 'CHECKIN_MOOD') {
+        const moodLabels: Record<MoodType, string> = {
+          [MoodType.GREAT]: 'Tuyệt vời (GREAT)',
+          [MoodType.NORMAL]: 'Bình thường (NORMAL)',
+          [MoodType.STRESSED]: 'Căng thẳng (STRESSED)',
+        };
+
+        try {
+          const savedMood = await this.recordMood(
+            userId,
+            detectedIntent.mood,
+            detectedIntent.feedbackText,
+          );
+          const toolAction: CopilotToolActionResult = {
+            type: 'CHECKIN_MOOD',
+            status: 'EXECUTED',
+            summary: `Đã tự động check-in cảm xúc hôm nay: ${moodLabels[detectedIntent.mood]}`,
+            mood: detectedIntent.mood,
+            isBurnoutRisk: savedMood.isBurnoutRisk,
+          };
+
+          const reply = [
+            `Chào bạn ${user?.fullName || 'Nhân sự'}, tôi đã ghi nhận check-in cảm xúc hôm nay cho bạn!`,
+            '',
+            `- **Trạng thái:** ${moodLabels[detectedIntent.mood]}`,
+            savedMood.isBurnoutRisk
+              ? '- ⚠️ **Lưu ý sức khỏe tinh thần:** Hệ thống phát hiện bạn đã căng thẳng từ 3 ngày liên tiếp và đã gửi thông báo hỗ trợ tới Quản lý/HR để sắp xếp trao đổi 1-on-1.'
+              : '- Cảm ơn bạn đã chia sẻ nhịp năng lượng hôm nay. Chúc bạn một ngày làm việc thật hiệu quả!',
+          ].join('\n');
+
+          await this.saveCopilotExchange(userId, message, reply, []);
+          this.logger.log(
+            `⚡ Agentic Copilot executed CHECKIN_MOOD: userId=${userId}, mood=${detectedIntent.mood}, burnout=${savedMood.isBurnoutRisk}`,
+          );
+
+          return {
+            userId,
+            reply,
+            sourceDocuments: [],
+            toolActionExecuted: toolAction,
+          };
+        } catch (err: any) {
+          if (err instanceof ConflictException) {
+            const toolAction: CopilotToolActionResult = {
+              type: 'CHECKIN_MOOD',
+              status: 'ALREADY_DONE',
+              summary: 'Bạn đã check-in cảm xúc trong ngày hôm nay rồi.',
+              mood: detectedIntent.mood,
+            };
+            const reply = `Chào bạn ${user?.fullName || 'Nhân sự'}, hệ thống ghi nhận hôm nay bạn đã hoàn tất check-in cảm xúc rồi (mỗi ngày 1 lần theo giờ Việt Nam). Hẹn gặp lại bạn vào ngày mai nhé!`;
+            await this.saveCopilotExchange(userId, message, reply, []);
+            return {
+              userId,
+              reply,
+              sourceDocuments: [],
+              toolActionExecuted: toolAction,
+            };
+          }
+          throw err;
+        }
+      }
+    }
 
     // Kết hợp câu hỏi gần nhất nếu câu hiện tại là câu hỏi nối tiếp ngắn để RAG không mất chủ đề
     const lastUserMessage = [...recentHistory]

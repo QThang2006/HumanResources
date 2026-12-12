@@ -492,11 +492,18 @@ const OnboardingChecklistWidget: React.FC = () => {
 // ─────────────────────────────────────────────────────────────────────
 // AI COPILOT — Trợ Lý Sổ Tay Nhân Viên (POST /onboarding/chat)
 // ─────────────────────────────────────────────────────────────────────
+interface ChatToolAction {
+  type: 'COMPLETE_TASK' | 'CHECKIN_MOOD';
+  status: 'EXECUTED' | 'ALREADY_DONE';
+  summary: string;
+}
+
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   sourceDocuments?: string[];
+  toolActionExecuted?: ChatToolAction | null;
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -534,9 +541,25 @@ const CopilotMessageBubble: React.FC<{ message: ChatMessage }> = ({ message }) =
   }
 
   const sources = message.sourceDocuments ?? [];
+  const toolAction = message.toolActionExecuted;
   return (
     <div className="flex justify-start">
       <div className="max-w-[95%] px-4 py-3 bg-slate-100 text-slate-800 border border-slate-200/80 rounded-2xl rounded-bl-xs">
+        {toolAction && (
+          <div
+            className={`mb-2 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
+              toolAction.status === 'EXECUTED'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                : 'border-amber-200 bg-amber-50 text-amber-700'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {toolAction.status === 'EXECUTED' ? 'AI Agent đã thực thi: ' : 'Trạng thái hệ thống: '}
+              {toolAction.summary}
+            </span>
+          </div>
+        )}
         <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{message.content}</p>
         {sources.length > 0 && (
           <div className="mt-2.5 pt-2 border-t border-slate-200/80">
@@ -555,7 +578,9 @@ const CopilotMessageBubble: React.FC<{ message: ChatMessage }> = ({ message }) =
   );
 };
 
-const CopilotChatWidget: React.FC = () => {
+const CopilotChatWidget: React.FC<{
+  onToolActionExecuted?: (action: ChatToolAction) => void;
+}> = ({ onToolActionExecuted }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -633,10 +658,20 @@ const CopilotChatWidget: React.FC = () => {
     setFailedPrompt(null);
     try {
       const res = await onboardingApi.chatWithCopilot(text);
+      const toolAction = (res.toolActionExecuted as ChatToolAction | null | undefined) ?? null;
       setMessages((cur) => [
         ...cur,
-        { id: nextId(), role: 'assistant', content: res.reply, sourceDocuments: res.sourceDocuments ?? [] },
+        {
+          id: nextId(),
+          role: 'assistant',
+          content: res.reply,
+          sourceDocuments: res.sourceDocuments ?? [],
+          toolActionExecuted: toolAction,
+        },
       ]);
+      if (toolAction && onToolActionExecuted) {
+        onToolActionExecuted(toolAction);
+      }
     } catch {
       setFailedPrompt(text);
       setError('Không thể nhận câu trả lời lúc này. Vui lòng thử lại.');
@@ -822,6 +857,7 @@ const CopilotChatWidget: React.FC = () => {
 // ─────────────────────────────────────────────────────────────────────
 export const EmployeeWorkspacePage: React.FC = () => {
   const { user } = useAuth();
+  const [checklistSyncKey, setChecklistSyncKey] = useState(0);
 
   // ── State: Mood Check-in (Thành viên 3) ──
   const [selectedMood, setSelectedMood] = useState<MoodValue | null>(null);
@@ -1398,7 +1434,15 @@ export const EmployeeWorkspacePage: React.FC = () => {
                 </div>
 
                 {/* ── 2. AI COPILOT CHAT DOCK ── */}
-                <CopilotChatWidget />
+                <CopilotChatWidget
+                  onToolActionExecuted={(action) => {
+                    if (action.type === 'COMPLETE_TASK' && action.status === 'EXECUTED') {
+                      setChecklistSyncKey((k) => k + 1);
+                    } else if (action.type === 'CHECKIN_MOOD' && action.status === 'EXECUTED') {
+                      void loadTodayMood();
+                    }
+                  }}
+                />
               </div>
 
             </div>
@@ -1463,7 +1507,7 @@ export const EmployeeWorkspacePage: React.FC = () => {
             {managerActiveTab === 'MY_CHECKLIST' && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                 <div className="col-span-12 lg:col-span-7 xl:col-span-8">
-                  <OnboardingChecklistWidget />
+                  <OnboardingChecklistWidget key={checklistSyncKey} />
                 </div>
                 <div className="col-span-12 lg:col-span-5 xl:col-span-4 lg:sticky lg:top-20">
                   <CopilotChatWidget />

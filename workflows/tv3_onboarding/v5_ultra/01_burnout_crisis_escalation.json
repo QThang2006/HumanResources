@@ -20,7 +20,7 @@
       "webhookId": "burnout-alert-tv3",
       "credentials": {
         "httpHeaderAuth": {
-          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "id": "tv3-webhook-auth",
           "name": "TV3 Webhook Secret"
         }
       }

@@ -224,7 +224,7 @@
       "webhookId": "daily-mood-reminder",
       "credentials": {
         "httpHeaderAuth": {
-          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "id": "tv3-webhook-auth",
           "name": "TV3 Webhook Secret"
         }
       }

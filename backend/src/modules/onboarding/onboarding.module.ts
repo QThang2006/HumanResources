@@ -4,6 +4,7 @@ import { OnboardingService } from './onboarding.service';
 import { OnboardingTemplateService } from './onboarding-template.service';
 import { OnboardingController } from './onboarding.controller';
 import { OnboardingAutomationController } from './onboarding-automation.controller';
+import { OnboardingAutomationV5Controller } from './onboarding-automation-v5.controller';
 import { AutomationSecretGuard } from '../../common/guards/automation-secret.guard';
 import { OnboardingTask } from '../../entities/onboarding-task.entity';
 import { OnboardingTemplate } from '../../entities/onboarding-template.entity';
@@ -29,7 +30,11 @@ import { Department } from '../../entities/department.entity';
       Department,
     ]),
   ],
-  controllers: [OnboardingController, OnboardingAutomationController],
+  controllers: [
+    OnboardingController,
+    OnboardingAutomationController,
+    OnboardingAutomationV5Controller,
+  ],
   providers: [OnboardingService, OnboardingTemplateService, AutomationSecretGuard],
   exports: [OnboardingService, OnboardingTemplateService],
 })

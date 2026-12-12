@@ -1,0 +1,221 @@
+{
+  "name": "[TV3] WF-02b: Second Reminder 14:00 (Nhắc lần hai)",
+  "id": "wf-02b-second-reminder",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 14 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "6d917984-774f-5755-b568-399dab033913",
+      "name": "Schedule 14:00 Weekdays",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM (SELECT DISTINCT u.id, u.full_name, COALESCE(NULLIF(uc.address, ''), (SELECT config_value FROM workflow_config WHERE config_key = 'wf02.default_chat_id'), '') AS chat_id, COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf02.workspace_url'), 'http://localhost:5173/workspace') AS workspace_url, COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf02.wait_seconds'), '2') AS wait_seconds FROM notification_log r1 JOIN users u ON u.id = r1.user_id LEFT JOIN user_channels uc ON uc.user_id = u.id AND uc.channel = 'TELEGRAM' AND uc.is_active = 1 WHERE r1.workflow = 'WF-02' AND r1.notif_type = 'REMINDER_1' AND r1.status = 'SENT' AND r1.period_key = ? AND u.is_active = 1 AND COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf02.enabled'), '1') = '1' AND NOT EXISTS (SELECT 1 FROM employee_moods em WHERE em.user_id = u.id AND em.created_at >= CURDATE()) AND NOT EXISTS (SELECT 1 FROM notification_log r2 WHERE r2.workflow = 'WF-02' AND r2.notif_type = 'REMINDER_2' AND r2.user_id = u.id AND r2.period_key = ? AND r2.status = 'SENT')) x WHERE x.chat_id <> '';",
+        "options": {
+          "queryReplacement": "={{ [ $now.toFormat('yyyy-MM-dd'), $now.toFormat('yyyy-MM-dd') ] }}"
+        }
+      },
+      "id": "4c023802-e3cb-5be7-bba8-84fed2b1a8bc",
+      "name": "MySQL Pending Users",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "hVFuUZOZqBxSICn4",
+          "name": "MySQL account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "d3f4698f-4eab-5d2e-a9b0-02368ab1c4f6",
+      "name": "Split In Batches",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ (() => { const esc = (x) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); const j = $json; return '🌤️ <b>Nhắc nhẹ buổi chiều</b>\\n\\n' + esc(j.full_name) + ' ơi, hôm nay bạn chưa check-in cảm xúc. ' + 'Chỉ mất 10 giây thôi, và đây là lần nhắc cuối trong ngày.\\n\\n📱 Check-in tại: <code>' + esc(j.workspace_url) + '</code>'; })() }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "8c4f6ff8-5390-5ffc-b688-922e62beee03",
+      "name": "Telegram Send Second Reminder",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO notification_log (workflow, notif_type, user_id, period_key, channel, status, error_message, run_id) VALUES ('WF-02', 'REMINDER_2', ?, ?, 'TELEGRAM', ?, ?, ?) ON DUPLICATE KEY UPDATE status = VALUES(status), error_message = VALUES(error_message), run_id = VALUES(run_id), created_at = NOW();",
+        "options": {
+          "queryReplacement": "={{ (() => { const j = $json || {}; const failed = !!j.error; return [$('Split In Batches').first().json.id, $now.toFormat('yyyy-MM-dd'), failed ? 'FAILED' : 'SENT', failed ? String((j.error && j.error.message) || j.error).slice(0, 480) : null, 'wf02b-' + $now.toFormat('yyyy-MM-dd')]; })() }}"
+        }
+      },
+      "id": "77fe151c-464c-5633-bda5-0a162d3c2836",
+      "name": "MySQL Log Delivery",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1120,
+        300
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "hVFuUZOZqBxSICn4",
+          "name": "MySQL account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{ Number($('Split In Batches').first().json.wait_seconds || 2) }}",
+        "unit": "seconds"
+      },
+      "id": "10e0a796-9fd0-5a04-8d36-54fd85a8f660",
+      "name": "Wait",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1340,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule 14:00 Weekdays": {
+      "main": [
+        [
+          {
+            "node": "MySQL Pending Users",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MySQL Pending Users": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split In Batches": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Telegram Send Second Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Send Second Reminder": {
+      "main": [
+        [
+          {
+            "node": "MySQL Log Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MySQL Log Delivery": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "versionId": "v5-gdB-02b",
+  "pinData": {},
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "hr-tech-n8n-tv3"
+  },
+  "tags": [
+    {
+      "name": "TV3-Onboarding"
+    },
+    {
+      "name": "Scheduled"
+    },
+    {
+      "name": "GD-B"
+    }
+  ]
+}

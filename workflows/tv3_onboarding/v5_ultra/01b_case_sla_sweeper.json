@@ -1,0 +1,324 @@
+{
+  "name": "[TV3] WF-01b: Case SLA Sweeper (Nhắc & Leo thang ca burnout)",
+  "id": "wf-01b-case-sweeper",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/15 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "9d66e806-d2a1-542f-834a-75437add845a",
+      "name": "Schedule Every 15 Min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM (SELECT c.id AS case_id, c.user_id, c.severity, c.status, c.crisis_flag, c.stress_days, u.full_name, COALESCE(d.name, 'Chưa phân phòng') AS dept_name, TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) AS age_hours, COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf01.manager_chat_id'), '') AS manager_chat_id, COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf01.hr_chat_id'), '') AS hr_chat_id, COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf01.director_chat_id'), (SELECT config_value FROM workflow_config WHERE config_key = 'wf01.hr_chat_id'), '') AS director_chat_id, CASE WHEN c.status = 'ESCALATED_L2' AND TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) >= COALESCE((SELECT CAST(config_value AS UNSIGNED) FROM workflow_config WHERE config_key = 'wf01.escalate_l3_hours'), 48) THEN 'ESCALATE_L3' WHEN c.status = 'OPEN' AND TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) >= COALESCE((SELECT CAST(config_value AS UNSIGNED) FROM workflow_config WHERE config_key = 'wf01.escalate_l2_hours'), 24) THEN 'ESCALATE_L2' WHEN c.status = 'OPEN' AND c.last_escalated_at IS NULL AND NOW() >= c.sla_due_at THEN 'REMIND' ELSE NULL END AS action FROM hr_cases c JOIN users u ON u.id = c.user_id LEFT JOIN departments d ON d.id = u.department_id WHERE c.status IN ('OPEN', 'ESCALATED_L2')) x WHERE x.action IS NOT NULL ORDER BY x.case_id;",
+        "options": {}
+      },
+      "id": "3e396b8b-72a7-58d7-a137-440298dc2d7e",
+      "name": "MySQL Find Overdue Cases",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "hVFuUZOZqBxSICn4",
+          "name": "MySQL account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "57176b33-73c5-5127-bd00-ce1027131f25",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "REMIND",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "REMIND"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "28748527-18d9-5d24-9cbd-3445a9523812",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "ESCALATE_L2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "id": "8ab615c9-3c77-5f82-bd92-4566a6cda54c",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "ESCALATE_L3",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "or"
+              },
+              "renameOutput": true,
+              "outputKey": "ESCALATE"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "41a9a1de-3519-5a09-b9bc-5137b9c73d06",
+      "name": "Switch Escalation Level",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.manager_chat_id }}",
+        "text": "={{ (() => { const esc = (x) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); const j = $json; return '⏰ <b>NHẮC XỬ LÝ CA #' + j.case_id + '</b>\\n\\n' + 'Ca ' + esc(j.severity) + ' của ' + esc(j.full_name) + ' (' + esc(j.dept_name) + ') đã quá hạn phản hồi ban đầu (' + j.age_hours + ' giờ).\\n' + '👉 <i>Vui lòng liên hệ nhân viên và xác nhận đã xử lý trên hệ thống.</i>'; })() }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "95d1a831-e2b3-5549-9f50-d1b84a803cbf",
+      "name": "Telegram Reminder",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        200
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.action === 'ESCALATE_L3' ? $json.director_chat_id : $json.hr_chat_id }}",
+        "text": "={{ (() => { const esc = (x) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); const j = $json; const lvl = j.action === 'ESCALATE_L3' ? 'CẤP 3 (BAN GIÁM ĐỐC)' : 'CẤP 2 (HR)'; return '🚨 <b>LEO THANG ' + lvl + ' - CA #' + j.case_id + '</b>\\n\\n' + 'Ca ' + esc(j.severity) + ' của ' + esc(j.full_name) + ' (' + esc(j.dept_name) + ') chưa được xác nhận xử lý sau ' + j.age_hours + ' giờ.\\n' + (j.crisis_flag ? '🆘 <b>Có dấu hiệu nội dung đáng lo ngại - cần liên hệ trực tiếp ngay.</b>\\n' : '') + '👉 <i>Đề nghị can thiệp và cập nhật trạng thái ca.</i>'; })() }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "aa127e43-c7fa-5a40-9319-c9a60f61504c",
+      "name": "Telegram Escalate",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        420
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE hr_cases SET status = CASE ? WHEN 'ESCALATE_L2' THEN 'ESCALATED_L2' WHEN 'ESCALATE_L3' THEN 'ESCALATED_L3' ELSE status END, last_escalated_at = NOW() WHERE id = ? AND ? = 1;",
+        "options": {
+          "queryReplacement": "={{ [ $('MySQL Find Overdue Cases').item.json.action, $('MySQL Find Overdue Cases').item.json.case_id, ($json.error ? 0 : 1) ] }}"
+        }
+      },
+      "id": "b420016d-7017-5f70-b459-3729056ca996",
+      "name": "MySQL Update Case",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1120,
+        300
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "hVFuUZOZqBxSICn4",
+          "name": "MySQL account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO workflow_runs (run_id, workflow, trigger_type, finished_at, processed, succeeded, failed, status, details) VALUES (?, 'WF-01b', 'CRON', NOW(), ?, ?, ?, ?, ?);",
+        "options": {
+          "queryReplacement": "={{ (() => { const found = $('MySQL Find Overdue Cases').all().filter(i => i.json.case_id); const upd = $('MySQL Update Case').all(); const done = upd.filter(i => !i.json.error && Number(i.json.affectedRows) > 0).length; const processed = found.length; const failed = processed - done; const status = failed === 0 ? 'SUCCESS' : (done > 0 ? 'PARTIAL' : 'FAILED'); return ['wf01b-' + Date.now().toString(36), processed, done, failed, status, JSON.stringify({ actions: found.map(i => i.json.action + ':' + i.json.case_id) })]; })() }}"
+        }
+      },
+      "id": "e49990b5-46bd-5f1b-a46e-1f2bd4ecec53",
+      "name": "MySQL Log Run",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1340,
+        300
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "hVFuUZOZqBxSICn4",
+          "name": "MySQL account"
+        }
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Schedule Every 15 Min": {
+      "main": [
+        [
+          {
+            "node": "MySQL Find Overdue Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MySQL Find Overdue Cases": {
+      "main": [
+        [
+          {
+            "node": "Switch Escalation Level",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch Escalation Level": {
+      "main": [
+        [
+          {
+            "node": "Telegram Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Escalate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Reminder": {
+      "main": [
+        [
+          {
+            "node": "MySQL Update Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Escalate": {
+      "main": [
+        [
+          {
+            "node": "MySQL Update Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MySQL Update Case": {
+      "main": [
+        [
+          {
+            "node": "MySQL Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "versionId": "v5-gdB-01b",
+  "pinData": {},
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "hr-tech-n8n-tv3"
+  },
+  "tags": [
+    {
+      "name": "TV3-Onboarding"
+    },
+    {
+      "name": "Scheduled"
+    },
+    {
+      "name": "GD-B"
+    }
+  ]
+}

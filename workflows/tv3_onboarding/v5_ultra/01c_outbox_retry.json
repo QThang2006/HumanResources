@@ -1,0 +1,195 @@
+{
+  "name": "[TV3] WF-01c: Outbox Retry (gửi lại cảnh báo burnout bị lỡ)",
+  "id": "wf-01c-outbox-retry",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/5 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "8caef90e-9571-54d3-b92b-5c1b1a746f37",
+      "name": "Schedule Every 5 Min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, payload, attempts, COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf01.webhook_url'), 'http://localhost:5678/webhook/burnout-alert') AS webhook_url FROM pending_webhooks WHERE status = 'PENDING' AND attempts < 5 AND updated_at <= DATE_SUB(NOW(), INTERVAL POW(2, attempts) MINUTE) ORDER BY id LIMIT 20;",
+        "options": {}
+      },
+      "id": "de10da3a-8aa7-579e-b9a0-bfa61a2e2e30",
+      "name": "MySQL Find Pending Webhooks",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "hVFuUZOZqBxSICn4",
+          "name": "MySQL account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.webhook_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ typeof $json.payload === 'string' ? $json.payload : JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "4361fd96-89e5-523b-a686-184e68e766f0",
+      "name": "HTTP Request Replay",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "TV3 Webhook Secret"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE pending_webhooks SET status = IF(? = 1, 'DONE', IF(attempts + 1 >= 5, 'FAILED', 'PENDING')), attempts = attempts + 1, last_error = ? WHERE id = ?;",
+        "options": {
+          "queryReplacement": "={{ [ $json.error ? 0 : 1, $json.error ? String((typeof $json.error === 'object' && $json.error.message) || $json.error).slice(0, 480) : null, $('MySQL Find Pending Webhooks').item.json.id ] }}"
+        }
+      },
+      "id": "966b6291-df2c-5b79-81b2-d706f5af459b",
+      "name": "MySQL Mark Result",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        900,
+        300
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "hVFuUZOZqBxSICn4",
+          "name": "MySQL account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO workflow_runs (run_id, workflow, trigger_type, finished_at, processed, succeeded, failed, status, details) VALUES (?, 'WF-01c', 'CRON', NOW(), ?, ?, ?, ?, ?);",
+        "options": {
+          "queryReplacement": "={{ (() => { const found = $('MySQL Find Pending Webhooks').all().filter(i => i.json.id); const sent = $('HTTP Request Replay').all(); const ok = sent.filter(i => !i.json.error).length; const processed = found.length; const failed = processed - ok; const status = failed === 0 ? 'SUCCESS' : (ok > 0 ? 'PARTIAL' : 'FAILED'); return ['wf01c-' + Date.now().toString(36), processed, ok, failed, status, JSON.stringify({ ids: found.map(i => i.json.id) })]; })() }}"
+        }
+      },
+      "id": "2c23f877-7b28-519b-9658-d876d9c860a0",
+      "name": "MySQL Log Run",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1120,
+        300
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "hVFuUZOZqBxSICn4",
+          "name": "MySQL account"
+        }
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Schedule Every 5 Min": {
+      "main": [
+        [
+          {
+            "node": "MySQL Find Pending Webhooks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MySQL Find Pending Webhooks": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request Replay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request Replay": {
+      "main": [
+        [
+          {
+            "node": "MySQL Mark Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MySQL Mark Result": {
+      "main": [
+        [
+          {
+            "node": "MySQL Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "versionId": "v6-gdC-01c",
+  "pinData": {},
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "hr-tech-n8n-tv3"
+  },
+  "tags": [
+    {
+      "name": "TV3-Onboarding"
+    },
+    {
+      "name": "Scheduled"
+    },
+    {
+      "name": "GD-C"
+    }
+  ]
+}

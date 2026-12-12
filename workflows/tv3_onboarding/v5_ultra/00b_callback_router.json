@@ -1,0 +1,235 @@
+{
+  "name": "[TV3] WF-00: Telegram Callback Router (nút bấm xử lý ca)",
+  "id": "wf-00-callback-router",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "93b10ce3-31a8-5be2-9f61-7804616a2a73",
+      "name": "Telegram Trigger Callback",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      },
+      "webhookId": "tv3-callback-router"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT CAST(JSON_OBJECTAGG(config_key, config_value) AS CHAR) AS cfg FROM workflow_config WHERE config_key LIKE 'wf01.%' OR config_key LIKE 'common.%';",
+        "options": {}
+      },
+      "id": "2b51858e-00e0-50be-a152-cde9117f38ee",
+      "name": "MySQL Load Config",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "hVFuUZOZqBxSICn4",
+          "name": "MySQL account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfgOf = (nodeName) => { try { const raw = $(nodeName).first().json.cfg; return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {}; } catch (e) { return {}; } };\n// WF-00 | Phân tích callback_data \"case:<ACTION>:<caseId>\" và kiểm tra quyền (chỉ chat đã cấu hình mới được bấm)\nconst cq = $('Telegram Trigger Callback').first().json.callback_query || {};\nconst parts = String(cq.data || '').split(':');\nconst cfg = cfgOf('MySQL Load Config');\nconst chatId = String((cq.message && cq.message.chat && cq.message.chat.id) ?? '').trim();\nconst allowed = ['wf01.hr_chat_id', 'wf01.manager_chat_id', 'wf01.director_chat_id', 'common.admin_chat_id']\n  .map(k => String(cfg[k] || '').trim()).filter(Boolean);\nconst action = parts[1];\nconst caseId = parseInt(parts[2], 10);\nconst validAction = ['ACK', 'SUPPORT', 'FALSE_ALARM'].includes(action);\nconst from = cq.from || {};\nconst who = (from.username ? '@' + from.username : (from.first_name || String(from.id || 'unknown'))).slice(0, 60);\nconst OK_TEXT = { ACK: '✅ Đã ghi nhận: bạn đã liên hệ nhân viên.', SUPPORT: '🆘 Đã chuyển lên HR để hỗ trợ thêm.', FALSE_ALARM: '🚫 Đã đóng ca (báo nhầm).' };\n\nlet authorized = false, answerText = 'Thao tác không hợp lệ.';\nif (parts[0] !== 'case' || !validAction || !(caseId > 0)) {\n  answerText = caseId > 0 ? 'Thao tác không hợp lệ.' : 'Tin nhắn này không gắn với mã ca nào.';\n} else if (!allowed.includes(chatId)) {\n  answerText = 'Bạn không có quyền thao tác trên ca này.';\n} else {\n  authorized = true;\n}\nreturn [{ json: { authorized, action: action || '', caseId: caseId > 0 ? caseId : 0, who, queryId: String(cq.id || ''),\n  answerText, okText: OK_TEXT[action] || 'Đã ghi nhận.' } }];"
+      },
+      "id": "9eaddda1-0cfc-521f-aa08-d6300fcb2f54",
+      "name": "Code Parse & Authorize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a9a39072-e480-53bf-b50c-fcc2af37b9f1",
+              "leftValue": "={{ $json.authorized === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "02f276d0-7ea3-5f02-b379-bca2e086797a",
+      "name": "IF Authorized",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE hr_cases SET status = CASE ? WHEN 'ACK' THEN 'ACKED' WHEN 'SUPPORT' THEN IF(status = 'OPEN', 'ESCALATED_L2', status) WHEN 'FALSE_ALARM' THEN 'FALSE_ALARM' ELSE status END, ack_at = COALESCE(ack_at, NOW()), ack_by = ?, closed_at = IF(? = 'FALSE_ALARM', NOW(), closed_at), last_escalated_at = IF(? = 'SUPPORT', NOW(), last_escalated_at) WHERE id = ? AND status IN ('OPEN','ESCALATED_L2','ESCALATED_L3');",
+        "options": {
+          "queryReplacement": "={{ [ $json.action, $json.who, $json.action, $json.action, $json.caseId ] }}"
+        }
+      },
+      "id": "0ac49d7d-7a1c-59fa-ad32-2f14cef189f6",
+      "name": "MySQL Update Case",
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.4,
+      "position": [
+        1120,
+        200
+      ],
+      "credentials": {
+        "mySql": {
+          "id": "hVFuUZOZqBxSICn4",
+          "name": "MySQL account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "operation": "answerQuery",
+        "queryId": "={{ $('Code Parse & Authorize').first().json.queryId }}",
+        "additionalFields": {
+          "text": "={{ (() => { const p = $('Code Parse & Authorize').first().json; if (!p.authorized) return p.answerText; if ($json.error) return 'Lỗi hệ thống, vui lòng thử lại.'; return Number($json.affectedRows) > 0 ? p.okText : 'Ca này đã được xử lý hoặc không còn mở.'; })() }}"
+        }
+      },
+      "id": "40ad8b7a-7486-5909-92f4-33eb30c87830",
+      "name": "Telegram Answer Callback",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1340,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Telegram Trigger Callback": {
+      "main": [
+        [
+          {
+            "node": "MySQL Load Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MySQL Load Config": {
+      "main": [
+        [
+          {
+            "node": "Code Parse & Authorize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Parse & Authorize": {
+      "main": [
+        [
+          {
+            "node": "IF Authorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Authorized": {
+      "main": [
+        [
+          {
+            "node": "MySQL Update Case",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Answer Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MySQL Update Case": {
+      "main": [
+        [
+          {
+            "node": "Telegram Answer Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "versionId": "v6-gdC-00",
+  "pinData": {},
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "hr-tech-n8n-tv3"
+  },
+  "tags": [
+    {
+      "name": "TV3-Onboarding"
+    },
+    {
+      "name": "Realtime"
+    },
+    {
+      "name": "GD-C"
+    }
+  ]
+}

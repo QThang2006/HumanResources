@@ -118,3 +118,28 @@ test('logNotifications supports both single and batch items & archiveMoraleMetri
   assert.equal(archived.affectedRows, 1);
   assert.equal(calls.length, 3);
 });
+
+test('findPendingWebhooks & markPendingWebhookResult adapt cleanly when attempts column is missing', async () => {
+  const calls = [];
+  const dataSource = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.startsWith('SHOW COLUMNS FROM pending_webhooks')) {
+        return [{ Field: 'id' }, { Field: 'payload' }, { Field: 'status' }, { Field: 'retry_count' }];
+      }
+      if (sql.trim().startsWith('SELECT')) {
+        return [{ id: 1, payload: '{}', attempts: 2, webhook_url: 'http://x' }];
+      }
+      return { affectedRows: 1, insertId: 0 };
+    },
+  };
+  const ctrl = new OnboardingAutomationV5Controller(dataSource);
+
+  const rows = await ctrl.findPendingWebhooks();
+  assert.equal(rows.length, 1);
+  assert.match(calls[1].sql, /retry_count AS attempts/);
+
+  const res = await ctrl.markPendingWebhookResult(1, { success: 1, lastError: null });
+  assert.deepEqual(res, { affectedRows: 1, insertId: 0 });
+  assert.match(calls[2].sql, /retry_count = retry_count \+ 1/);
+});

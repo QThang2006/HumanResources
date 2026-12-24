@@ -466,21 +466,64 @@ export class OnboardingAutomationV5Controller {
   // 3. WF-01c: OUTBOX WEBHOOK RETRY
   // =========================================================================
 
+  private pendingWebhooksRetryCol: 'attempts' | 'retry_count' | 'none' | null = null;
+
+  private async getPendingWebhooksRetryCol(): Promise<'attempts' | 'retry_count' | 'none'> {
+    if (this.pendingWebhooksRetryCol !== null) {
+      return this.pendingWebhooksRetryCol;
+    }
+    try {
+      const cols: Array<{ Field?: string; field?: string }> = await this.dataSource.query(
+        'SHOW COLUMNS FROM pending_webhooks',
+      );
+      const names = new Set(cols.map((c) => String(c.Field ?? c.field ?? '').toLowerCase()));
+      if (names.has('attempts')) {
+        this.pendingWebhooksRetryCol = 'attempts';
+      } else if (names.has('retry_count')) {
+        this.pendingWebhooksRetryCol = 'retry_count';
+      } else {
+        this.pendingWebhooksRetryCol = 'none';
+      }
+    } catch {
+      this.pendingWebhooksRetryCol = 'none';
+    }
+    return this.pendingWebhooksRetryCol;
+  }
+
   @Get('pending-webhooks')
   async findPendingWebhooks() {
-    return this.dataSource.query(
-      `SELECT id, payload, attempts,
-              COALESCE(
-                (SELECT config_value FROM workflow_config WHERE config_key = 'wf01.webhook_url'),
-                'http://localhost:5678/webhook/burnout-alert'
-              ) AS webhook_url
-       FROM pending_webhooks
-       WHERE status = 'PENDING'
-         AND attempts < 5
-         AND updated_at <= DATE_SUB(NOW(), INTERVAL POW(2, attempts) MINUTE)
-       ORDER BY id
-       LIMIT 20`,
-    );
+    const retryCol = await this.getPendingWebhooksRetryCol();
+    try {
+      if (retryCol === 'attempts' || retryCol === 'retry_count') {
+        return await this.dataSource.query(
+          `SELECT id, payload, ${retryCol} AS attempts,
+                  COALESCE(
+                    (SELECT config_value FROM workflow_config WHERE config_key = 'wf01.webhook_url'),
+                    'http://localhost:5678/webhook/burnout-alert'
+                  ) AS webhook_url
+           FROM pending_webhooks
+           WHERE status = 'PENDING'
+             AND ${retryCol} < 5
+             AND updated_at <= DATE_SUB(NOW(), INTERVAL POW(2, ${retryCol}) MINUTE)
+           ORDER BY id
+           LIMIT 20`,
+        );
+      }
+
+      return await this.dataSource.query(
+        `SELECT id, payload, 0 AS attempts,
+                COALESCE(
+                  (SELECT config_value FROM workflow_config WHERE config_key = 'wf01.webhook_url'),
+                  'http://localhost:5678/webhook/burnout-alert'
+                ) AS webhook_url
+         FROM pending_webhooks
+         WHERE status = 'PENDING'
+         ORDER BY id
+         LIMIT 20`,
+      );
+    } catch {
+      return [];
+    }
   }
 
   @Patch('pending-webhooks/:id')
@@ -490,13 +533,25 @@ export class OnboardingAutomationV5Controller {
   ) {
     const ok = body?.success ? 1 : 0;
     const err = body?.lastError ? String(body.lastError).slice(0, 480) : null;
+    const retryCol = await this.getPendingWebhooksRetryCol();
+
+    if (retryCol === 'attempts' || retryCol === 'retry_count') {
+      const res = await this.dataSource.query(
+        `UPDATE pending_webhooks
+         SET status = IF(? = 1, 'DONE', IF(${retryCol} + 1 >= 5, 'FAILED', 'PENDING')),
+             ${retryCol} = ${retryCol} + 1,
+             last_error = ?
+         WHERE id = ?`,
+        [ok, err, id],
+      );
+      return toWriteResponse(res);
+    }
+
     const res = await this.dataSource.query(
       `UPDATE pending_webhooks
-       SET status = IF(? = 1, 'DONE', IF(attempts + 1 >= 5, 'FAILED', 'PENDING')),
-           attempts = attempts + 1,
-           last_error = ?
+       SET status = IF(? = 1, 'DONE', 'FAILED')
        WHERE id = ?`,
-      [ok, err, id],
+      [ok, id],
     );
     return toWriteResponse(res);
   }

@@ -35,7 +35,7 @@
         }
       },
       "id": "3f4530d5-ca0e-570f-84d8-5d64d66bf253",
-      "name": "API Get Admin Chat",
+      "name": "HTTP API Get Admin Chat",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -83,7 +83,7 @@
         "jsonBody": "={{ JSON.stringify({ runId: $json.runId, workflow: $json.workflowName, triggerType: $json.trigger, processed: 0, succeeded: 0, failed: 1, status: 'FAILED', details: $json.details }) }}"
       },
       "id": "0cfd74d5-9084-5efc-96c7-4a61f2d523dd",
-      "name": "API Log Error",
+      "name": "HTTP API Log Error",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -119,6 +119,33 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
+    },
+    {
+      "id": "6317e120-aacc-4648-a08e-e44eb561e62d",
+      "name": "API Get Admin Chat",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "00afd287-5805-4925-b6f9-f1945e90fa76",
+      "name": "API Log Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
     }
   ],
   "connections": {
@@ -126,7 +153,7 @@
       "main": [
         [
           {
-            "node": "API Get Admin Chat",
+            "node": "HTTP API Get Admin Chat",
             "type": "main",
             "index": 0
           }
@@ -148,7 +175,7 @@
       "main": [
         [
           {
-            "node": "API Log Error",
+            "node": "HTTP API Log Error",
             "type": "main",
             "index": 0
           }
@@ -160,6 +187,28 @@
         [
           {
             "node": "Telegram Notify Admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Get Admin Chat": {
+      "main": [
+        [
+          {
+            "node": "API Get Admin Chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Error": {
+      "main": [
+        [
+          {
+            "node": "API Log Error",
             "type": "main",
             "index": 0
           }

@@ -52,7 +52,7 @@
         }
       },
       "id": "a1c30e02-b7a4-4f02-a002-000000000003",
-      "name": "API Unchecked Users",
+      "name": "HTTP API Unchecked Users",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -93,7 +93,7 @@
         }
       },
       "id": "a1c30e02-b7a4-4f02-a002-000000000005",
-      "name": "API User Streak",
+      "name": "HTTP API User Streak",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -270,7 +270,7 @@
         }
       },
       "id": "d663f8a8-fbb5-59e1-bdb3-12f7076af986",
-      "name": "API Load Config",
+      "name": "HTTP API Load Config",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -470,7 +470,7 @@
         "jsonBody": "={{ (() => { const f = $('Format & HTML Escape').first().json; const ctx = $('Weekday Context & Config').first().json; const j = $json || {}; const isEmail = j.messageId !== undefined || Array.isArray(j.accepted); const failed = !!j.error; const channel = (failed || isEmail) ? 'EMAIL' : 'TELEGRAM'; const err = failed ? String((j.error && j.error.message) || j.error).slice(0, 480) : null; return JSON.stringify({ workflow: 'WF-02', notifType: 'REMINDER_1', userId: f.userId || null, periodKey: ctx.currentDate, channel, status: failed ? 'FAILED' : 'SENT', errorMessage: err, runId: ctx.runId }); })() }}"
       },
       "id": "c9ce3769-8e95-5039-b3a1-3ac0f98a74ec",
-      "name": "API Log Delivery",
+      "name": "HTTP API Log Delivery",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -504,7 +504,7 @@
         "jsonBody": "={{ (() => { const ctx = $('Weekday Context & Config').first().json; let enabled = true; try { enabled = JSON.parse($('API Load Config').first().json.cfg || '{}')['wf02.enabled'] !== '0'; } catch (e) { enabled = true; } const ran = $('Summary Logger').isExecuted; const cand = ran ? ($('Summary Logger').first().json.candidates || 0) : 0; return JSON.stringify({ runId: ctx.runId, workflow: 'WF-02', triggerType: ctx.trigger, candidates: cand, statusOverride: ran ? 'RUN' : 'SKIPPED', details: { date: ctx.currentDate, reason: ran ? '' : (enabled ? 'NO_USERS' : 'KILL_SWITCH') } }); })() }}"
       },
       "id": "29ccbfa2-4cd2-558f-9398-6926fd343505",
-      "name": "API Log Run",
+      "name": "HTTP API Log Run",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -512,6 +512,73 @@
         620
       ],
       "onError": "continueRegularOutput"
+    },
+    {
+      "id": "fd49b4a0-4559-4597-a6af-89a10ea23d91",
+      "name": "API Unchecked Users",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "e9be80a0-ae70-43bd-9b60-06782efbc8c2",
+      "name": "API User Streak",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        220
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "96df4b09-e8ed-4d3e-89bf-17b38228e94a",
+      "name": "API Load Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "552cb8d6-86d4-4e8f-a10f-7cc9120350cf",
+      "name": "API Log Delivery",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3440,
+        220
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "63db66fb-e94b-4718-aa62-ec2d99b20ba3",
+      "name": "API Log Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2120,
+        620
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
     }
   ],
   "pinData": {},
@@ -547,7 +614,7 @@
       "main": [
         [
           {
-            "node": "API Load Config",
+            "node": "HTTP API Load Config",
             "type": "main",
             "index": 0
           }
@@ -569,14 +636,14 @@
       "main": [
         [
           {
-            "node": "API Unchecked Users",
+            "node": "HTTP API Unchecked Users",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "API Log Run",
+            "node": "HTTP API Log Run",
             "type": "main",
             "index": 0
           }
@@ -605,7 +672,7 @@
         ],
         [
           {
-            "node": "API Log Run",
+            "node": "HTTP API Log Run",
             "type": "main",
             "index": 0
           }
@@ -623,7 +690,7 @@
         ],
         [
           {
-            "node": "API User Streak",
+            "node": "HTTP API User Streak",
             "type": "main",
             "index": 0
           }
@@ -707,7 +774,7 @@
       "main": [
         [
           {
-            "node": "API Log Delivery",
+            "node": "HTTP API Log Delivery",
             "type": "main",
             "index": 0
           }
@@ -725,7 +792,7 @@
       "main": [
         [
           {
-            "node": "API Log Delivery",
+            "node": "HTTP API Log Delivery",
             "type": "main",
             "index": 0
           }
@@ -755,6 +822,61 @@
       ]
     },
     "Summary Logger": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Unchecked Users": {
+      "main": [
+        [
+          {
+            "node": "API Unchecked Users",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API User Streak": {
+      "main": [
+        [
+          {
+            "node": "API User Streak",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Load Config": {
+      "main": [
+        [
+          {
+            "node": "API Load Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Delivery": {
+      "main": [
+        [
+          {
+            "node": "API Log Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Run": {
       "main": [
         [
           {

@@ -39,7 +39,7 @@
         }
       },
       "id": "a1c30e03-b7a4-4f03-a003-000000000002",
-      "name": "API Probation Employees",
+      "name": "HTTP API Probation Employees",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -79,7 +79,7 @@
         }
       },
       "id": "a1c30e03-b7a4-4f03-a003-000000000004",
-      "name": "API Employee Tasks",
+      "name": "HTTP API Employee Tasks",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -359,7 +359,7 @@
         }
       },
       "id": "6cfba847-a97c-51b4-afd8-0a37e6038bc4",
-      "name": "API Load Config",
+      "name": "HTTP API Load Config",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -387,7 +387,7 @@
         }
       },
       "id": "4751c583-fe9a-5b82-aacb-a0c289e9eda0",
-      "name": "API Get Sent Log",
+      "name": "HTTP API Get Sent Log",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -447,7 +447,7 @@
         "jsonBody": "={{ (() => { const e = $('SLA & Progress Engine').first().json; const grad = e.statusTier === 'GRADUATED_100'; const type = grad ? 'GRADUATION' : 'OVERDUE'; const period = grad ? 'ONCE' : e.weekKey; const res = (n) => { try { const j = $(n).first().json || {}; return j.error ? ['FAILED', String((j.error && j.error.message) || j.error).slice(0, 480)] : ['SENT', null]; } catch (x) { return ['FAILED', 'node không chạy']; } }; const tg = res(grad ? 'Telegram Congratulate Graduation' : 'Telegram Alert Overdue'); const em = res(grad ? 'Email Graduation Letter' : 'Email Overdue Notice'); return JSON.stringify({ items: [{ workflow: 'WF-03', notifType: type, userId: e.userId, periodKey: period, channel: 'TELEGRAM', status: tg[0], errorMessage: tg[1], runId: e.runId }, { workflow: 'WF-03', notifType: type, userId: e.userId, periodKey: period, channel: 'EMAIL', status: em[0], errorMessage: em[1], runId: e.runId }] }); })() }}"
       },
       "id": "4102e9a2-e208-5f13-9728-b80b2af3d5e4",
-      "name": "API Log Notification",
+      "name": "HTTP API Log Notification",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -494,7 +494,7 @@
         "jsonBody": "={{ JSON.stringify({ runId: $json.runId, workflow: 'WF-03', triggerType: $json.trigger, candidates: $json.candidates, details: { week: $json.weekKey, candidates: $json.candidates } }) }}"
       },
       "id": "52dc3439-951d-529a-a92d-f2fc7e80e5f8",
-      "name": "API Log Run",
+      "name": "HTTP API Log Run",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -502,6 +502,87 @@
         600
       ],
       "onError": "continueRegularOutput"
+    },
+    {
+      "id": "4805c1ae-2b2d-4679-8b75-d0d53ea1a735",
+      "name": "API Probation Employees",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "d97c48d0-3862-43e2-b91e-77ff411b2118",
+      "name": "API Employee Tasks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "c03d261f-b9e1-4aea-9b93-3598a3e6f19a",
+      "name": "API Load Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "5cb2196f-8a65-4c87-a6b7-cd90b2e8813e",
+      "name": "API Get Sent Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "aa5c1f28-12be-4387-a83b-b2ecb786d1b4",
+      "name": "API Log Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3260,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "7a2e7c50-e862-4963-8b94-b2e877eb8e2f",
+      "name": "API Log Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        600
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
     }
   ],
   "connections": {
@@ -531,7 +612,7 @@
       "main": [
         [
           {
-            "node": "API Load Config",
+            "node": "HTTP API Load Config",
             "type": "main",
             "index": 0
           }
@@ -542,7 +623,7 @@
       "main": [
         [
           {
-            "node": "API Probation Employees",
+            "node": "HTTP API Probation Employees",
             "type": "main",
             "index": 0
           }
@@ -571,7 +652,7 @@
         ],
         [
           {
-            "node": "API Employee Tasks",
+            "node": "HTTP API Employee Tasks",
             "type": "main",
             "index": 0
           }
@@ -582,7 +663,7 @@
       "main": [
         [
           {
-            "node": "API Log Run",
+            "node": "HTTP API Log Run",
             "type": "main",
             "index": 0
           }
@@ -593,7 +674,7 @@
       "main": [
         [
           {
-            "node": "API Get Sent Log",
+            "node": "HTTP API Get Sent Log",
             "type": "main",
             "index": 0
           }
@@ -662,7 +743,7 @@
       "main": [
         [
           {
-            "node": "API Log Notification",
+            "node": "HTTP API Log Notification",
             "type": "main",
             "index": 0
           }
@@ -717,7 +798,7 @@
       "main": [
         [
           {
-            "node": "API Log Notification",
+            "node": "HTTP API Log Notification",
             "type": "main",
             "index": 0
           }
@@ -729,6 +810,72 @@
         [
           {
             "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Probation Employees": {
+      "main": [
+        [
+          {
+            "node": "API Probation Employees",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Employee Tasks": {
+      "main": [
+        [
+          {
+            "node": "API Employee Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Load Config": {
+      "main": [
+        [
+          {
+            "node": "API Load Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Get Sent Log": {
+      "main": [
+        [
+          {
+            "node": "API Get Sent Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Notification": {
+      "main": [
+        [
+          {
+            "node": "API Log Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Run": {
+      "main": [
+        [
+          {
+            "node": "API Log Run",
             "type": "main",
             "index": 0
           }

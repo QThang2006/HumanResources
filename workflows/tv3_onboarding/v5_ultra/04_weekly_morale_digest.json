@@ -39,7 +39,7 @@
         }
       },
       "id": "a1c30e04-b7a4-4f04-a004-000000000002",
-      "name": "API 7-Day Mood Stats",
+      "name": "HTTP API 7-Day Mood Stats",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -66,7 +66,7 @@
         }
       },
       "id": "a1c30e04-b7a4-4f04-a004-000000000003",
-      "name": "API Overdue Tasks Context",
+      "name": "HTTP API Overdue Tasks Context",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -282,7 +282,7 @@
         "jsonBody": "={{ (() => { const e = $('Morale Analytics Engine').first().json; let ai = null; try { ai = String($('AI Executive Strategic Advisor').first().json.text || '').slice(0, 4000) || null; } catch (x) { ai = null; } return JSON.stringify({ weekStart: e.weekStart, companyScore: e.score, totalCheckins: e.totalCheckins, participationPct: e.participationPct, greatPct: e.greatPct, normalPct: e.normalPct, stressedPct: e.stressedPct, overdueTasks: e.overdueTasks, burnoutFlags: e.burnoutFlags, aiSummary: ai, hotspotCount: e.hotspots.length, isMock: e.isMock ? 1 : 0 }); })() }}"
       },
       "id": "a1c30e04-b7a4-4f04-a004-000000000012",
-      "name": "API Archive Morale Metrics",
+      "name": "HTTP API Archive Morale Metrics",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -346,7 +346,7 @@
         }
       },
       "id": "0e3a5fc0-30f2-5bf9-8a5a-e053101e49ab",
-      "name": "API Load Config",
+      "name": "HTTP API Load Config",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -374,7 +374,7 @@
         }
       },
       "id": "7a8a275a-06e2-53fd-8c16-5e9edb4d9452",
-      "name": "API Previous Weeks",
+      "name": "HTTP API Previous Weeks",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -543,7 +543,7 @@
         "jsonBody": "={{ JSON.stringify({ runId: $json.runId, workflow: 'WF-04', triggerType: $json.trigger, processed: $json.processed, succeeded: $json.succeeded, failed: $json.failed, status: $json.status, details: $json.details }) }}"
       },
       "id": "64f062c4-18fc-5016-be4e-c1f26df25aa5",
-      "name": "API Log Run",
+      "name": "HTTP API Log Run",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -551,6 +551,88 @@
         300
       ],
       "onError": "continueRegularOutput"
+    },
+    {
+      "id": "9c9af51e-76d4-4c6b-80f1-e50af1632ac8",
+      "name": "API 7-Day Mood Stats",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "279e262c-254e-4af9-8805-751ffc3340bc",
+      "name": "API Overdue Tasks Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "782146b4-bbac-4159-b06e-a089453093ed",
+      "name": "API Archive Morale Metrics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3440,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "9b2ec2e7-dda2-4f23-bb37-343371a8e74e",
+      "name": "API Load Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "d88e828a-544a-4079-9b12-d3398a250970",
+      "name": "API Previous Weeks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "cfee3078-8791-4091-9172-e4eda3480087",
+      "name": "API Log Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3880,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
     }
   ],
   "connections": {
@@ -558,7 +640,7 @@
       "main": [
         [
           {
-            "node": "API Load Config",
+            "node": "HTTP API Load Config",
             "type": "main",
             "index": 0
           }
@@ -569,7 +651,7 @@
       "main": [
         [
           {
-            "node": "API Load Config",
+            "node": "HTTP API Load Config",
             "type": "main",
             "index": 0
           }
@@ -580,7 +662,7 @@
       "main": [
         [
           {
-            "node": "API 7-Day Mood Stats",
+            "node": "HTTP API 7-Day Mood Stats",
             "type": "main",
             "index": 0
           }
@@ -591,7 +673,7 @@
       "main": [
         [
           {
-            "node": "API Overdue Tasks Context",
+            "node": "HTTP API Overdue Tasks Context",
             "type": "main",
             "index": 0
           }
@@ -602,7 +684,7 @@
       "main": [
         [
           {
-            "node": "API Previous Weeks",
+            "node": "HTTP API Previous Weeks",
             "type": "main",
             "index": 0
           }
@@ -759,7 +841,7 @@
       "main": [
         [
           {
-            "node": "API Archive Morale Metrics",
+            "node": "HTTP API Archive Morale Metrics",
             "type": "main",
             "index": 0
           }
@@ -778,6 +860,72 @@
       ]
     },
     "Summary Audit Logger": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API 7-Day Mood Stats": {
+      "main": [
+        [
+          {
+            "node": "API 7-Day Mood Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Overdue Tasks Context": {
+      "main": [
+        [
+          {
+            "node": "API Overdue Tasks Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Archive Morale Metrics": {
+      "main": [
+        [
+          {
+            "node": "API Archive Morale Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Load Config": {
+      "main": [
+        [
+          {
+            "node": "API Load Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Previous Weeks": {
+      "main": [
+        [
+          {
+            "node": "API Previous Weeks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Run": {
       "main": [
         [
           {

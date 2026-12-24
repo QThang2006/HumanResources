@@ -18,6 +18,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { UserRole } from '../../entities/user.entity';
 import { AutomationSecretGuard } from '../../common/guards/automation-secret.guard';
+import { CleanupAuditLogsDto, CreateAuditLogDto } from './dto/automation.dto';
 
 @Controller('system-config')
 export class SystemConfigController {
@@ -84,6 +85,27 @@ export class SystemConfigController {
         rssMb: Math.round(memory.rss / 1024 / 1024),
       },
     };
+  }
+
+  // Trả về chỉ số dung lượng & số bảng CSDL cho n8n WF-02 (thay cho truy vấn MySQL trực tiếp)
+  @UseGuards(AutomationSecretGuard)
+  @Get('db-metrics')
+  getDatabaseMetrics() {
+    return this.systemConfigService.getDatabaseMetrics();
+  }
+
+  // Ghi nhật ký kiểm toán an ninh/sự cố từ n8n WF-01 & WF-03 (thay cho INSERT MySQL trực tiếp)
+  @UseGuards(AutomationSecretGuard)
+  @Post('audit-logs')
+  createAuditLog(@Body() body: CreateAuditLogDto) {
+    return this.systemConfigService.createAuditLog(body);
+  }
+
+  // Dọn dẹp nhật ký kiểm toán cũ hơn N ngày cho n8n WF-02 (thay cho DELETE MySQL trực tiếp)
+  @UseGuards(AutomationSecretGuard)
+  @Post('audit-logs/cleanup')
+  cleanupOldAuditLogs(@Body() body: CleanupAuditLogsDto) {
+    return this.systemConfigService.cleanupOldAuditLogs(body?.retentionDays ?? 90);
   }
 
   // Kích hoạt tiến trình snapshot CSDL từ n8n WF-02 lúc 02:00 AM

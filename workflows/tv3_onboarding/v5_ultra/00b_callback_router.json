@@ -47,7 +47,7 @@
         }
       },
       "id": "2b51858e-00e0-50be-a152-cde9117f38ee",
-      "name": "API Load Config",
+      "name": "HTTP API Load Config",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -130,7 +130,7 @@
         "jsonBody": "={{ JSON.stringify({ action: $json.action, who: $json.who }) }}"
       },
       "id": "0ac49d7d-7a1c-59fa-ad32-2f14cef189f6",
-      "name": "API Update Case",
+      "name": "HTTP API Update Case",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -163,6 +163,33 @@
         }
       },
       "onError": "continueRegularOutput"
+    },
+    {
+      "id": "cdea6468-3d9d-4396-9f74-4a1e4565e58c",
+      "name": "API Load Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "dbcfa0e9-aaef-4c46-9c26-0f6421220858",
+      "name": "API Update Case",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
     }
   ],
   "connections": {
@@ -170,7 +197,7 @@
       "main": [
         [
           {
-            "node": "API Load Config",
+            "node": "HTTP API Load Config",
             "type": "main",
             "index": 0
           }
@@ -203,7 +230,7 @@
       "main": [
         [
           {
-            "node": "API Update Case",
+            "node": "HTTP API Update Case",
             "type": "main",
             "index": 0
           }
@@ -222,6 +249,28 @@
         [
           {
             "node": "Telegram Answer Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Load Config": {
+      "main": [
+        [
+          {
+            "node": "API Load Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Update Case": {
+      "main": [
+        [
+          {
+            "node": "API Update Case",
             "type": "main",
             "index": 0
           }

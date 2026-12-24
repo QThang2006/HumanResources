@@ -44,7 +44,7 @@
         }
       },
       "id": "3e396b8b-72a7-58d7-a137-440298dc2d7e",
-      "name": "API Find Overdue Cases",
+      "name": "HTTP API Find Overdue Cases",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -208,7 +208,7 @@
         "jsonBody": "={{ JSON.stringify({ action: $('API Find Overdue Cases').item.json.action, delivered: $json.error ? 0 : 1 }) }}"
       },
       "id": "b420016d-7017-5f70-b459-3729056ca996",
-      "name": "API Update Case",
+      "name": "HTTP API Update Case",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -242,7 +242,7 @@
         "jsonBody": "={{ (() => { const found = $('API Find Overdue Cases').all().filter(i => i.json.case_id); const upd = $('API Update Case').all(); const done = upd.filter(i => !i.json.error && Number(i.json.affectedRows) > 0).length; const processed = found.length; const failed = processed - done; const status = failed === 0 ? 'SUCCESS' : (done > 0 ? 'PARTIAL' : 'FAILED'); return JSON.stringify({ runId: 'wf01b-' + Date.now().toString(36), workflow: 'WF-01b', triggerType: 'CRON', processed, succeeded: done, failed, status, details: { actions: found.map(i => i.json.action + ':' + i.json.case_id) } }); })() }}"
       },
       "id": "e49990b5-46bd-5f1b-a46e-1f2bd4ecec53",
-      "name": "API Log Run",
+      "name": "HTTP API Log Run",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -251,6 +251,45 @@
       ],
       "executeOnce": true,
       "onError": "continueRegularOutput"
+    },
+    {
+      "id": "3b0ca3d5-1bbc-4938-8af4-58c7a7a230d3",
+      "name": "API Find Overdue Cases",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "292d9068-a89b-4609-9a2f-4e5259a353a1",
+      "name": "API Update Case",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "e7c63165-d7a8-44ce-a6d2-4d5b7c2e8bb9",
+      "name": "API Log Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
     }
   ],
   "connections": {
@@ -258,7 +297,7 @@
       "main": [
         [
           {
-            "node": "API Find Overdue Cases",
+            "node": "HTTP API Find Overdue Cases",
             "type": "main",
             "index": 0
           }
@@ -298,7 +337,7 @@
       "main": [
         [
           {
-            "node": "API Update Case",
+            "node": "HTTP API Update Case",
             "type": "main",
             "index": 0
           }
@@ -309,7 +348,7 @@
       "main": [
         [
           {
-            "node": "API Update Case",
+            "node": "HTTP API Update Case",
             "type": "main",
             "index": 0
           }
@@ -317,6 +356,39 @@
       ]
     },
     "API Update Case": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Find Overdue Cases": {
+      "main": [
+        [
+          {
+            "node": "API Find Overdue Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Update Case": {
+      "main": [
+        [
+          {
+            "node": "API Update Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Run": {
       "main": [
         [
           {

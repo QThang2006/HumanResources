@@ -73,7 +73,7 @@
         }
       },
       "id": "a1c30e01-b7a4-4f01-a001-000000000004",
-      "name": "API User Profile",
+      "name": "HTTP API User Profile",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -101,7 +101,7 @@
         }
       },
       "id": "a1c30e01-b7a4-4f01-a001-000000000005",
-      "name": "API 7-Day History",
+      "name": "HTTP API 7-Day History",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -379,7 +379,7 @@
         }
       },
       "id": "a1c30e01-b7a4-4f01-a001-000000000013",
-      "name": "API Audit Record",
+      "name": "HTTP API Audit Record",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -458,7 +458,7 @@
         }
       },
       "id": "f1b81c89-7ff1-5cb8-b9d8-6196c2451dec",
-      "name": "API Load Config",
+      "name": "HTTP API Load Config",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -486,7 +486,7 @@
         }
       },
       "id": "c0a65d8b-f99a-5d44-a211-b574279e7f5b",
-      "name": "API Find Open Case",
+      "name": "HTTP API Find Open Case",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -556,7 +556,7 @@
         "jsonBody": "={{ (() => { const v = $('Data Validation & Sanitize').first().json; let cfg = {}; try { cfg = JSON.parse($('API Load Config').first().json.cfg || '{}'); } catch (e) { cfg = {}; } const open = $('API Find Open Case').first().json || {}; const hrs = v.riskTier === 'CRITICAL' ? Number(cfg['wf01.sla_hours_critical'] || 4) : Number(cfg['wf01.sla_hours_warning'] || 24); return JSON.stringify({ id: open.id || null, userId: v.userId, severity: v.riskTier, crisisFlag: v.crisisFlag ? 1 : 0, stressDays: v.stressDays, runId: v.runId, slaHours: hrs }); })() }}"
       },
       "id": "cc1dae37-59ab-518c-97e7-511bab82f779",
-      "name": "API Upsert HR Case",
+      "name": "HTTP API Upsert HR Case",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -604,7 +604,7 @@
         "jsonBody": "={{ (() => { const v = $('Data Validation & Sanitize').first().json; const ok = (n) => { try { const r = $(n); if (!r.isExecuted) return null; const j = r.first().json || {}; return !j.error; } catch (e) { return null; } }; const sends = ['Telegram HR Escalation', 'Telegram Manager Alert', 'Email HR Official Notice'].map(ok).filter(x => x !== null); const succeeded = sends.filter(x => x === true).length; const processed = sends.length; const failed = processed - succeeded; const dbErrors = ['API Upsert HR Case', 'API User Profile', 'API Audit Record'].filter(n => ok(n) === false); const created = (() => { try { return $('API Upsert HR Case').isExecuted; } catch (e) { return false; } })(); const status = !created ? 'SKIPPED' : ((failed === 0 && dbErrors.length === 0) ? 'SUCCESS' : (succeeded > 0 ? 'PARTIAL' : 'FAILED')); const caseId = (() => { try { return $('Build Alert Card').first().json.caseId; } catch (e) { return null; } })(); return JSON.stringify({ runId: v.runId, workflow: 'WF-01', triggerType: 'WEBHOOK', processed, succeeded, failed, status, details: { userId: v.userId, severity: v.riskTier, crisis: v.crisisFlag, caseId, deduplicated: !created, dbErrors } }); })() }}"
       },
       "id": "f124b4af-7d94-5ee1-a617-48fa6c1dcac2",
-      "name": "API Log Run",
+      "name": "HTTP API Log Run",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -612,6 +612,101 @@
         300
       ],
       "onError": "continueRegularOutput"
+    },
+    {
+      "id": "783d1adb-ef5d-435f-b5fd-26e9995f0de0",
+      "name": "API User Profile",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "f453ae81-1f60-47b3-af2c-06014aab0fb9",
+      "name": "API 7-Day History",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2120,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "4b697969-4fc5-4c91-9aeb-014b8b22d6ca",
+      "name": "API Audit Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3460,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "94129c44-4079-42ac-8a6f-167fc151b422",
+      "name": "API Load Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "21fae9cf-07cd-4586-bf99-7090de4de522",
+      "name": "API Find Open Case",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "7baa87a6-389e-4694-b8c3-56aa95c4a437",
+      "name": "API Upsert HR Case",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "9c68a247-51a9-40b4-8962-73533892d97c",
+      "name": "API Log Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3680,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
     }
   ],
   "pinData": {},
@@ -647,7 +742,7 @@
             "index": 0
           },
           {
-            "node": "API Load Config",
+            "node": "HTTP API Load Config",
             "type": "main",
             "index": 0
           }
@@ -665,7 +760,7 @@
       "main": [
         [
           {
-            "node": "API Find Open Case",
+            "node": "HTTP API Find Open Case",
             "type": "main",
             "index": 0
           }
@@ -687,14 +782,14 @@
       "main": [
         [
           {
-            "node": "API Log Run",
+            "node": "HTTP API Log Run",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "API Upsert HR Case",
+            "node": "HTTP API Upsert HR Case",
             "type": "main",
             "index": 0
           }
@@ -705,7 +800,7 @@
       "main": [
         [
           {
-            "node": "API User Profile",
+            "node": "HTTP API User Profile",
             "type": "main",
             "index": 0
           }
@@ -716,7 +811,7 @@
       "main": [
         [
           {
-            "node": "API 7-Day History",
+            "node": "HTTP API 7-Day History",
             "type": "main",
             "index": 0
           }
@@ -822,7 +917,7 @@
       "main": [
         [
           {
-            "node": "API Audit Record",
+            "node": "HTTP API Audit Record",
             "type": "main",
             "index": 0
           }
@@ -830,6 +925,83 @@
       ]
     },
     "API Audit Record": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API User Profile": {
+      "main": [
+        [
+          {
+            "node": "API User Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API 7-Day History": {
+      "main": [
+        [
+          {
+            "node": "API 7-Day History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Audit Record": {
+      "main": [
+        [
+          {
+            "node": "API Audit Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Load Config": {
+      "main": [
+        [
+          {
+            "node": "API Load Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Find Open Case": {
+      "main": [
+        [
+          {
+            "node": "API Find Open Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Upsert HR Case": {
+      "main": [
+        [
+          {
+            "node": "API Upsert HR Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Run": {
       "main": [
         [
           {

@@ -37,6 +37,9 @@ test('handleCaseCallback & escalateCase reject invalid actions and pass paramete
   const dataSource = {
     async query(sql, params) {
       calls.push({ sql, params });
+      if (sql.startsWith('SHOW COLUMNS FROM hr_cases')) {
+        return [{ Field: 'id' }, { Field: 'status' }, { Field: 'last_escalated_at' }];
+      }
       return { affectedRows: 1, insertId: 0 };
     },
   };
@@ -44,15 +47,42 @@ test('handleCaseCallback & escalateCase reject invalid actions and pass paramete
 
   const cb = await ctrl.handleCaseCallback(42, { action: 'ACK', who: 'Manager Vu' });
   assert.deepEqual(cb, { affectedRows: 1, insertId: 0 });
-  assert.deepEqual(calls[0].params, ['ACK', 'Manager Vu', 'ACK', 'ACK', 42]);
+  assert.deepEqual(calls[1].params, ['ACK', 'Manager Vu', 'ACK', 'ACK', 42]);
 
   await assert.rejects(() => ctrl.handleCaseCallback(42, { action: 'DELETE_ALL' }), /action phai la/i);
 
   const esc = await ctrl.escalateCase(42, { action: 'ESCALATE_L2', delivered: 1 });
   assert.deepEqual(esc, { affectedRows: 1, insertId: 0 });
-  assert.deepEqual(calls[1].params, ['ESCALATE_L2', 42, 1]);
+  assert.deepEqual(calls[2].params, ['ESCALATE_L2', 42, 1]);
 
   await assert.rejects(() => ctrl.escalateCase(42, { action: 'UNKNOWN', delivered: 1 }), /action phai la/i);
+});
+
+test('hr_cases endpoints omit last_escalated_at when column is absent on legacy schema', async () => {
+  const calls = [];
+  const dataSource = {
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.startsWith('SHOW COLUMNS FROM hr_cases')) {
+        return [{ Field: 'id' }, { Field: 'status' }, { Field: 'opened_at' }];
+      }
+      if (sql.trim().startsWith('SELECT')) {
+        return [];
+      }
+      return { affectedRows: 1, insertId: 0 };
+    },
+  };
+  const ctrl = new OnboardingAutomationV5Controller(dataSource);
+
+  await ctrl.findOverdueCases();
+  assert.doesNotMatch(calls[1].sql, /last_escalated_at/);
+
+  await ctrl.handleCaseCallback(9, { action: 'SUPPORT', who: 'HR' });
+  assert.doesNotMatch(calls[2].sql, /last_escalated_at/);
+  assert.deepEqual(calls[2].params, ['SUPPORT', 'HR', 'SUPPORT', 9]);
+
+  await ctrl.escalateCase(9, { action: 'REMIND', delivered: 1 });
+  assert.doesNotMatch(calls[3].sql, /last_escalated_at/);
 });
 
 test('logNotifications supports both single and batch items & archiveMoraleMetrics skips mocks', async () => {

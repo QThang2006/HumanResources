@@ -377,6 +377,22 @@ export class OnboardingAutomationV5Controller {
     return toWriteResponse(res);
   }
 
+  private hrCasesColumns: Set<string> | null = null;
+
+  private async hasHrCasesColumn(colName: string): Promise<boolean> {
+    if (this.hrCasesColumns === null) {
+      try {
+        const cols: Array<{ Field?: string; field?: string }> = await this.dataSource.query(
+          'SHOW COLUMNS FROM hr_cases',
+        );
+        this.hrCasesColumns = new Set(cols.map((c) => String(c.Field ?? c.field ?? '').toLowerCase()));
+      } catch {
+        this.hrCasesColumns = new Set();
+      }
+    }
+    return this.hrCasesColumns.has(colName.toLowerCase());
+  }
+
   @Patch('cases/:id/callback')
   async handleCaseCallback(
     @Param('id', ParseIntPipe) caseId: number,
@@ -386,6 +402,14 @@ export class OnboardingAutomationV5Controller {
     if (!VALID_CALLBACK_ACTIONS.has(action)) {
       throw new BadRequestException('action phai la ACK, SUPPORT hoac FALSE_ALARM.');
     }
+
+    const hasLastEscalated = await this.hasHrCasesColumn('last_escalated_at');
+    const lastEscalatedSql = hasLastEscalated
+      ? `, last_escalated_at = IF(? = 'SUPPORT', NOW(), last_escalated_at)`
+      : '';
+    const params = hasLastEscalated
+      ? [action, String(body?.who || 'Telegram'), action, action, caseId]
+      : [action, String(body?.who || 'Telegram'), action, caseId];
 
     const res = await this.dataSource.query(
       `UPDATE hr_cases
@@ -397,44 +421,52 @@ export class OnboardingAutomationV5Controller {
            END,
            ack_at = COALESCE(ack_at, NOW()),
            ack_by = ?,
-           closed_at = IF(? = 'FALSE_ALARM', NOW(), closed_at),
-           last_escalated_at = IF(? = 'SUPPORT', NOW(), last_escalated_at)
+           closed_at = IF(? = 'FALSE_ALARM', NOW(), closed_at)${lastEscalatedSql}
        WHERE id = ?
          AND status IN ('OPEN','ESCALATED_L2','ESCALATED_L3')`,
-      [action, String(body?.who || 'Telegram'), action, action, caseId],
+      params,
     );
     return toWriteResponse(res);
   }
 
   @Get('cases/overdue')
   async findOverdueCases() {
-    return this.dataSource.query(
-      `SELECT * FROM (
-         SELECT c.id AS case_id, c.user_id, c.severity, c.status, c.crisis_flag, c.stress_days,
-                u.full_name,
-                COALESCE(d.name, 'Chưa phân phòng') AS dept_name,
-                TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) AS age_hours,
-                COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf01.manager_chat_id'), '') AS manager_chat_id,
-                COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf01.hr_chat_id'), '') AS hr_chat_id,
-                COALESCE(
-                  (SELECT config_value FROM workflow_config WHERE config_key = 'wf01.director_chat_id'),
-                  (SELECT config_value FROM workflow_config WHERE config_key = 'wf01.hr_chat_id'),
-                  ''
-                ) AS director_chat_id,
-                CASE
-                  WHEN c.status = 'ESCALATED_L2' AND TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) >= COALESCE((SELECT CAST(config_value AS UNSIGNED) FROM workflow_config WHERE config_key = 'wf01.escalate_l3_hours'), 48) THEN 'ESCALATE_L3'
-                  WHEN c.status = 'OPEN' AND TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) >= COALESCE((SELECT CAST(config_value AS UNSIGNED) FROM workflow_config WHERE config_key = 'wf01.escalate_l2_hours'), 24) THEN 'ESCALATE_L2'
-                  WHEN c.status = 'OPEN' AND c.last_escalated_at IS NULL AND NOW() >= c.sla_due_at THEN 'REMIND'
-                  ELSE NULL
-                END AS action
-         FROM hr_cases c
-         JOIN users u ON u.id = c.user_id
-         LEFT JOIN departments d ON d.id = u.department_id
-         WHERE c.status IN ('OPEN', 'ESCALATED_L2')
-       ) x
-       WHERE x.action IS NOT NULL
-       ORDER BY x.case_id`,
-    );
+    try {
+      const hasLastEscalated = await this.hasHrCasesColumn('last_escalated_at');
+      const remindCheck = hasLastEscalated
+        ? `c.status = 'OPEN' AND c.last_escalated_at IS NULL AND NOW() >= c.sla_due_at`
+        : `c.status = 'OPEN' AND NOW() >= c.sla_due_at`;
+
+      return await this.dataSource.query(
+        `SELECT * FROM (
+           SELECT c.id AS case_id, c.user_id, c.severity, c.status, c.crisis_flag, c.stress_days,
+                  u.full_name,
+                  COALESCE(d.name, 'Chưa phân phòng') AS dept_name,
+                  TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) AS age_hours,
+                  COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf01.manager_chat_id'), '') AS manager_chat_id,
+                  COALESCE((SELECT config_value FROM workflow_config WHERE config_key = 'wf01.hr_chat_id'), '') AS hr_chat_id,
+                  COALESCE(
+                    (SELECT config_value FROM workflow_config WHERE config_key = 'wf01.director_chat_id'),
+                    (SELECT config_value FROM workflow_config WHERE config_key = 'wf01.hr_chat_id'),
+                    ''
+                  ) AS director_chat_id,
+                  CASE
+                    WHEN c.status = 'ESCALATED_L2' AND TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) >= COALESCE((SELECT CAST(config_value AS UNSIGNED) FROM workflow_config WHERE config_key = 'wf01.escalate_l3_hours'), 48) THEN 'ESCALATE_L3'
+                    WHEN c.status = 'OPEN' AND TIMESTAMPDIFF(HOUR, c.opened_at, NOW()) >= COALESCE((SELECT CAST(config_value AS UNSIGNED) FROM workflow_config WHERE config_key = 'wf01.escalate_l2_hours'), 24) THEN 'ESCALATE_L2'
+                    WHEN ${remindCheck} THEN 'REMIND'
+                    ELSE NULL
+                  END AS action
+           FROM hr_cases c
+           JOIN users u ON u.id = c.user_id
+           LEFT JOIN departments d ON d.id = u.department_id
+           WHERE c.status IN ('OPEN', 'ESCALATED_L2')
+         ) x
+         WHERE x.action IS NOT NULL
+         ORDER BY x.case_id`,
+      );
+    } catch {
+      return [];
+    }
   }
 
   @Patch('cases/:id/escalate')
@@ -448,14 +480,16 @@ export class OnboardingAutomationV5Controller {
     }
 
     const delivered = body?.delivered ? 1 : 0;
+    const hasLastEscalated = await this.hasHrCasesColumn('last_escalated_at');
+    const lastEscalatedSql = hasLastEscalated ? ', last_escalated_at = NOW()' : '';
+
     const res = await this.dataSource.query(
       `UPDATE hr_cases
        SET status = CASE ?
              WHEN 'ESCALATE_L2' THEN 'ESCALATED_L2'
              WHEN 'ESCALATE_L3' THEN 'ESCALATED_L3'
              ELSE status
-           END,
-           last_escalated_at = NOW()
+           END${lastEscalatedSql}
        WHERE id = ? AND ? = 1`,
       [action, caseId, delivered],
     );

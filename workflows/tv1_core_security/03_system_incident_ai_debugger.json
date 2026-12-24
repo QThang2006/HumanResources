@@ -219,25 +219,33 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "=INSERT INTO audit_logs (action, actor_ip, target_email, details, created_at) VALUES ('SYSTEM_INCIDENT_CAPTURED', '127.0.0.1', 'devops@company.com', '{{ JSON.stringify({ incidentRef: $('6. Format Actionable Playbook').first().json.incidentRef, endpoint: $('6. Format Actionable Playbook').first().json.endpoint, file: $('6. Format Actionable Playbook').first().json.culpritFile, line: $('6. Format Actionable Playbook').first().json.culpritLine, severity: $('6. Format Actionable Playbook').first().json.aiDiagnostic.severity }) }}', NOW());",
-        "options": {}
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://host.docker.internal:3001/api') + '/system-config/audit-logs' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: 'SYSTEM_INCIDENT_CAPTURED', actorIp: '127.0.0.1', targetEmail: 'devops@company.com', details: { incidentRef: $('6. Format Actionable Playbook').first().json.incidentRef, endpoint: $('6. Format Actionable Playbook').first().json.endpoint, file: $('6. Format Actionable Playbook').first().json.culpritFile, line: $('6. Format Actionable Playbook').first().json.culpritLine, severity: $('6. Format Actionable Playbook').first().json.aiDiagnostic.severity } }) }}",
+        "options": {
+          "timeout": 10000
+        }
       },
       "id": "b1a30003-c1a3-4a03-b003-000000000010",
-      "name": "10. MySQL Incident Logger",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "10. Log Incident Audit (Backend API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         2200,
         200
       ],
-      "continueOnFail": true,
-      "credentials": {
-        "mySql": {
-          "id": "Dre86joWTJ8RKO9C",
-          "name": "MySQL root with rootpassword"
-        }
-      }
+      "continueOnFail": true
     },
     {
       "parameters": {
@@ -386,14 +394,14 @@
       "main": [
         [
           {
-            "node": "10. MySQL Incident Logger",
+            "node": "10. Log Incident Audit (Backend API)",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "10. MySQL Incident Logger": {
+    "10. Log Incident Audit (Backend API)": {
       "main": [
         [
           {

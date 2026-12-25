@@ -12,6 +12,10 @@ RUN npm ci
 # Copy toàn bộ mã nguồn Frontend
 COPY . .
 
+# Cho phép bật/tắt chế độ Demo 4 Role khi build ảnh Docker (mặc định true cho môi trường demo)
+ARG VITE_DEMO_MODE=true
+ENV VITE_DEMO_MODE=${VITE_DEMO_MODE}
+
 # Biên dịch mã nguồn React (tsc -b && vite build -> thư mục dist/)
 RUN npm run build
 

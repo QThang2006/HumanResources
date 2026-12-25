@@ -1,7 +1,9 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { NotificationBell } from './NotificationBell';
 import {
+  BarChart3,
   Briefcase,
   Users,
   LayoutDashboard,
@@ -33,6 +35,11 @@ export const Navbar: React.FC = () => {
     <>
       {isAuthenticated && user?.role === 'HR' && (
         <>
+          <Link to="/admin/dashboard" className={navLinkClass('/admin/dashboard')}>
+            <BarChart3 className="h-4 w-4 shrink-0" />
+            Tổng Quan HR
+          </Link>
+
           <Link to="/admin/recruitment" className={navLinkClass('/admin/recruitment')}>
             <LayoutDashboard className="h-4 w-4 shrink-0" />
             Bàn Tuyển Dụng ATS
@@ -57,6 +64,11 @@ export const Navbar: React.FC = () => {
 
       {isAuthenticated && user?.role === 'SUPERADMIN' && (
         <>
+          <Link to="/admin/dashboard" className={navLinkClass('/admin/dashboard')}>
+            <BarChart3 className="h-4 w-4 shrink-0" />
+            Tổng Quan HR
+          </Link>
+
           <Link to="/admin/recruitment" className={navLinkClass('/admin/recruitment')}>
             <ClipboardCheck className="h-4 w-4 shrink-0" />
             Góc Phỏng Vấn & Tuyển Dụng
@@ -81,6 +93,11 @@ export const Navbar: React.FC = () => {
 
       {isAuthenticated && user?.role === 'MANAGER' && (
         <>
+          <Link to="/admin/dashboard" className={navLinkClass('/admin/dashboard')}>
+            <BarChart3 className="h-4 w-4 shrink-0" />
+            Tổng Quan HR
+          </Link>
+
           <Link to="/admin/recruitment" className={navLinkClass('/admin/recruitment')}>
             <ClipboardCheck className="h-4 w-4 shrink-0" />
             Góc Phỏng Vấn Chuyên Môn
@@ -158,6 +175,8 @@ export const Navbar: React.FC = () => {
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             {isAuthenticated ? (
               <div className="flex items-center gap-2 sm:gap-3">
+                <NotificationBell />
+
                 <div className="hidden text-right sm:block">
                   <span className="block max-w-[140px] truncate text-xs font-semibold text-slate-900">
                     {user?.fullName}

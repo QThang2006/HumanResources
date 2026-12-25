@@ -24,6 +24,7 @@ import {
   EmployeeMood,
   AuditLog,
   Offer,
+  Notification,
 } from './entities';
 import { AiModule } from './modules/core/ai/ai.module';
 import { AutomationModule } from './modules/core/automation/automation.module';
@@ -35,6 +36,9 @@ import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { InterviewDelivery } from './modules/applications/interview-delivery.entity';
 import { OffboardingModule } from './modules/offboarding/offboarding.module';
 import { HealthModule } from './modules/health/health.module';
+import { AuditLogModule } from './modules/audit-log/audit-log.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PerformanceReviewSchedule } from './modules/training/performance-review-schedule.entity';
 
 @Module({
@@ -80,6 +84,7 @@ import { PerformanceReviewSchedule } from './modules/training/performance-review
           EmployeeMood,
           AuditLog,
           Offer,
+          Notification,
         ],
         synchronize: true, // Tự động đồng bộ cấu trúc các bảng khi khởi động (Môi trường Dev)
         logging: ['error', 'warn'],
@@ -102,6 +107,9 @@ import { PerformanceReviewSchedule } from './modules/training/performance-review
     TrainingModule,
     OffboardingModule,
     HealthModule,
+    AuditLogModule,
+    DashboardModule,
+    NotificationsModule,
   ],
 })
 export class AppModule {}

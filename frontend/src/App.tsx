@@ -10,6 +10,7 @@ import { LoginPage } from './pages/LoginPage';
 import { RecruitmentAdminPage } from './pages/RecruitmentAdminPage';
 import { EmployeeWorkspacePage } from './pages/EmployeeWorkspacePage';
 import { AdminSettingsPage } from './pages/AdminSettingsPage';
+import { ExecutiveDashboardPage } from './pages/ExecutiveDashboardPage';
 
 function App() {
   return (
@@ -44,6 +45,16 @@ function App() {
               element={
                 <ProtectedRoute allowedRoles={['EMPLOYEE', 'MANAGER', 'HR', 'SUPERADMIN']}>
                   <EmployeeWorkspacePage />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Dashboard Tổng Quan Nhân Sự (Executive HR): SuperAdmin, HR, Manager */}
+            <Route
+              path="/admin/dashboard"
+              element={
+                <ProtectedRoute allowedRoles={['SUPERADMIN', 'HR', 'MANAGER']}>
+                  <ExecutiveDashboardPage />
                 </ProtectedRoute>
               }
             />

@@ -8,7 +8,7 @@ import { DashboardService } from './dashboard.service';
 
 @Controller('dashboard')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.SUPERADMIN, UserRole.HR, UserRole.MANAGER)
+@Roles(UserRole.SUPERADMIN, UserRole.HR)
 export class DashboardController {
   constructor(private readonly dashboardService: DashboardService) {}
 

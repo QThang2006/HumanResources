@@ -164,11 +164,6 @@ export const Navbar: React.FC = () => {
 
       {isAuthenticated && user?.role === 'MANAGER' && (
         <>
-          <Link to="/admin/dashboard" className={navLinkClass('/admin/dashboard')}>
-            <BarChart3 className="h-4 w-4 shrink-0" />
-            Tổng Quan HR
-          </Link>
-
           <Link to="/admin/recruitment" className={navLinkClass('/admin/recruitment')}>
             <ClipboardCheck className="h-4 w-4 shrink-0" />
             Góc Phỏng Vấn Chuyên Môn

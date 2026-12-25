@@ -53,11 +53,11 @@ function App() {
               }
             />
 
-            {/* Dashboard Tổng Quan Nhân Sự (Executive HR): SuperAdmin, HR, Manager */}
+            {/* Dashboard Tổng Quan Nhân Sự (Executive HR): Chỉ SuperAdmin & HR */}
             <Route
               path="/admin/dashboard"
               element={
-                <ProtectedRoute allowedRoles={['SUPERADMIN', 'HR', 'MANAGER']}>
+                <ProtectedRoute allowedRoles={['SUPERADMIN', 'HR']}>
                   <ExecutiveDashboardPage />
                 </ProtectedRoute>
               }

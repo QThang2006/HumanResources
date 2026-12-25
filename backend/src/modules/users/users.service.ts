@@ -3,12 +3,23 @@ import {
     NotFoundException,
     BadRequestException,
     ConflictException,
+    Optional,
+    ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, QueryFailedError, Repository } from 'typeorm';
+import { EntityManager, IsNull, QueryFailedError, Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { User, UserRole } from '../../entities/user.entity';
 import { Department } from '../../entities/department.entity';
+import { PasswordResetToken } from '../../entities/password-reset-token.entity';
+import {
+  buildPasswordResetUrl,
+  generateRawResetToken,
+  generateTemporaryPassword,
+  hashResetToken,
+  PASSWORD_RESET_TTL_MS,
+  sendPasswordResetEmail,
+} from '../auth/password-mail';
 import { validateUserAccountUpdate } from './user-account-update';
 @Injectable()
 export class UsersService {
@@ -17,6 +28,9 @@ export class UsersService {
     private userRepository: Repository<User>,
     @InjectRepository(Department)
     private deptRepository: Repository<Department>,
+    @Optional()
+    @InjectRepository(PasswordResetToken)
+    private passwordResetTokenRepository?: Repository<PasswordResetToken>,
   ) {}
 
   async findAll() {
@@ -437,5 +451,81 @@ export class UsersService {
     );
 
     return { success: true, message: 'Đã khởi tạo thành công 4 tài khoản Demo chuẩn 4 Roles có phân cấp Quản lý trực tiếp.' };
+  }
+
+  async adminResetPassword(
+    targetUserId: number,
+    options?: { mode?: 'TEMP_PASSWORD' | 'RESET_LINK'; newPassword?: string },
+  ) {
+    const user = await this.userRepository.findOne({ where: { id: targetUserId } });
+    if (!user) {
+      throw new NotFoundException(`Không tìm thấy nhân sự có ID #${targetUserId}`);
+    }
+
+    const mode = options?.mode || 'TEMP_PASSWORD';
+
+    if (mode === 'RESET_LINK') {
+      if (!this.passwordResetTokenRepository) {
+        throw new ServiceUnavailableException('Dịch vụ tạo liên kết đặt lại mật khẩu chưa sẵn sàng.');
+      }
+
+      const now = new Date();
+      if (typeof this.passwordResetTokenRepository.update === 'function') {
+        await this.passwordResetTokenRepository.update(
+          { userId: user.id, usedAt: IsNull() },
+          { usedAt: now },
+        );
+      }
+
+      const rawToken = generateRawResetToken();
+      const tokenHash = hashResetToken(rawToken);
+      const expiresAt = new Date(now.getTime() + PASSWORD_RESET_TTL_MS);
+
+      const entity = this.passwordResetTokenRepository.create({
+        userId: user.id,
+        tokenHash,
+        expiresAt,
+        usedAt: null,
+      });
+      await this.passwordResetTokenRepository.save(entity);
+
+      const resetUrl = buildPasswordResetUrl(rawToken);
+      const mailResult = await sendPasswordResetEmail({
+        toEmail: user.email,
+        fullName: user.fullName,
+        resetUrl,
+        initiatedByAdmin: true,
+      });
+
+      return {
+        success: true,
+        mode: 'RESET_LINK',
+        userId: user.id,
+        email: user.email,
+        resetUrl,
+        expiresAt: expiresAt.toISOString(),
+        emailSent: mailResult.sent,
+        message: mailResult.sent
+          ? `Đã gửi liên kết đặt lại mật khẩu (hiệu lực 15 phút) tới ${user.email}.`
+          : `Đã tạo liên kết đặt lại mật khẩu (hiệu lực 15 phút) cho ${user.email}. Bạn có thể copy liên kết bên dưới gửi cho nhân viên.`,
+      };
+    }
+
+    const tempPassword = options?.newPassword?.trim() || generateTemporaryPassword();
+    if (tempPassword.length < 8) {
+      throw new BadRequestException('Mật khẩu mới phải có tối thiểu 8 ký tự.');
+    }
+
+    user.passwordHash = await bcrypt.hash(tempPassword, 10);
+    await this.userRepository.save(user);
+
+    return {
+      success: true,
+      mode: 'TEMP_PASSWORD',
+      userId: user.id,
+      email: user.email,
+      temporaryPassword: tempPassword,
+      message: `Đã đặt lại mật khẩu cho tài khoản ${user.email}.`,
+    };
   }
 }

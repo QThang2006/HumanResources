@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { MyProfileModal } from './MyProfileModal';
 import type { UserRole } from '../types';
 import {
   DEMO_ACCOUNTS,
@@ -31,6 +32,7 @@ const DEMO_BADGE_CLASS: Record<'rose' | 'blue' | 'amber' | 'emerald', string> = 
 
 export const Navbar: React.FC = () => {
   const { user, logout, isAuthenticated, switchDemoRole } = useAuth();
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
   const demoMode = isDemoModeEnabled();
@@ -64,6 +66,7 @@ export const Navbar: React.FC = () => {
 
   const isActive = (path: string) => location.pathname === path;
   const handleLogout = () => {
+    setIsProfileModalOpen(false);
     setIsDemoMenuOpen(false);
     logout();
     navigate('/login');
@@ -318,14 +321,19 @@ export const Navbar: React.FC = () => {
                   </div>
                 )}
 
-                <div className="hidden text-right sm:block">
+                <button
+                  type="button"
+                  onClick={() => setIsProfileModalOpen(true)}
+                  title="Xem hồ sơ cá nhân & đổi mật khẩu"
+                  className="hidden rounded-lg px-2 py-1 text-right transition-colors hover:bg-slate-100 sm:block"
+                >
                   <span className="block max-w-[140px] truncate text-xs font-semibold text-slate-900">
                     {user?.fullName}
                   </span>
                   <span className="mt-0.5 inline-block rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-blue-700">
                     {user?.role}
                   </span>
-                </div>
+                </button>
 
                 <button
                   type="button"
@@ -355,6 +363,14 @@ export const Navbar: React.FC = () => {
           {renderNavLinks()}
         </nav>
       </div>
+
+      {isAuthenticated && user && (
+        <MyProfileModal
+          user={user}
+          isOpen={isProfileModalOpen}
+          onClose={() => setIsProfileModalOpen(false)}
+        />
+      )}
     </header>
   );
 };

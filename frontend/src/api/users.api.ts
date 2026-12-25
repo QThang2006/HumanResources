@@ -71,6 +71,23 @@ export const usersApi = {
     return apiClient.delete(`/users/${userId}`);
   },
 
+  resetPassword: async (
+      userId: number,
+      payload?: { mode?: 'TEMP_PASSWORD' | 'RESET_LINK'; newPassword?: string },
+  ): Promise<{
+    success: boolean;
+    mode: 'TEMP_PASSWORD' | 'RESET_LINK';
+    userId: number;
+    email: string;
+    temporaryPassword?: string;
+    resetUrl?: string;
+    expiresAt?: string;
+    emailSent?: boolean;
+    message: string;
+  }> => {
+    return apiClient.post(`/users/${userId}/reset-password`, payload || {});
+  },
+
   seedDemoUsers: async (): Promise<{ success: boolean; message: string }> => {
     return apiClient.post('/users/seed');
   },

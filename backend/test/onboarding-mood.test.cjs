@@ -348,3 +348,17 @@ test('docker-compose.app.yml configures TZ=Asia/Ho_Chi_Minh for hr_backend', () 
   assert.match(content, /container_name:\s*hr_backend/);
   assert.match(content, /TZ=Asia\/Ho_Chi_Minh/);
 });
+
+test('AppModule configures TypeORM MySQL timezone=Z and dateStrings=[DATE] so early-morning VN mood check-ins match UTC MySQL CURRENT_TIMESTAMP', async () => {
+  const appModulePath = path.resolve(__dirname, '../src/app.module.ts');
+  const content = fs.readFileSync(appModulePath, 'utf8');
+  assert.match(content, /timezone:\s*configService\.get<string>\('DB_TIMEZONE',\s*'Z'\)/);
+  assert.match(content, /dateStrings:\s*\['DATE'\]/);
+
+  const mysql = require('mysql2');
+  await withTimezone('Asia/Ho_Chi_Minh', async () => {
+    const { startOfDay, endOfDay } = getVietnamDayBounds('2026-12-26');
+    const sql = mysql.format('BETWEEN ? AND ?', [startOfDay, endOfDay], false, 'Z');
+    assert.equal(sql, "BETWEEN '2026-12-25 17:00:00.000' AND '2026-12-26 16:59:59.999'");
+  });
+});

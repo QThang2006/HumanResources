@@ -93,6 +93,10 @@ import { PerformanceReviewSchedule } from './modules/training/performance-review
         synchronize: true, // Tự động đồng bộ cấu trúc các bảng khi khởi động (Môi trường Dev)
         logging: ['error', 'warn'],
         charset: 'utf8mb4_unicode_ci',
+        // Đồng bộ múi giờ UTC ('Z') giữa TypeORM/mysql2 và MySQL CURRENT_TIMESTAMP,
+        // tránh lệch 7 tiếng (00:00–06:59 VN) khi container backend chạy TZ=Asia/Ho_Chi_Minh.
+        timezone: configService.get<string>('DB_TIMEZONE', 'Z'),
+        dateStrings: ['DATE'],
       }),
     }),
 

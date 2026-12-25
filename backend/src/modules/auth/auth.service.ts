@@ -1,9 +1,24 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  Optional,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { User } from '../../entities/user.entity';
+import { PasswordResetToken } from '../../entities/password-reset-token.entity';
+import {
+  buildPasswordResetUrl,
+  generateRawResetToken,
+  hashResetToken,
+  PASSWORD_RESET_TTL_MS,
+  sendPasswordResetEmail,
+} from './password-mail';
 
 @Injectable()
 export class AuthService {
@@ -11,6 +26,9 @@ export class AuthService {
     @InjectRepository(User)
     private userRepository: Repository<User>,
     private jwtService: JwtService,
+    @Optional()
+    @InjectRepository(PasswordResetToken)
+    private passwordResetTokenRepository?: Repository<PasswordResetToken>,
   ) { }
 
   async validateUser(email: string, pass: string): Promise<User | null> {
@@ -201,6 +219,142 @@ export class AuthService {
       message: `Đã gỡ phong tỏa địa chỉ IP [${cleanIp}].`,
       ip: cleanIp,
     };
+  }
+
+  async changePassword(userId: number, currentPassword: string, newPassword: string) {
+    if (!currentPassword || !newPassword) {
+      throw new BadRequestException('Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.');
+    }
+    if (newPassword.length < 8) {
+      throw new BadRequestException('Mật khẩu mới phải có tối thiểu 8 ký tự.');
+    }
+    if (currentPassword === newPassword) {
+      throw new BadRequestException('Mật khẩu mới không được trùng với mật khẩu hiện tại.');
+    }
+
+    const user = await this.userRepository.findOne({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
+    }
+
+    const isCurrentMatch = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!isCurrentMatch) {
+      throw new UnauthorizedException('Mật khẩu hiện tại không chính xác.');
+    }
+
+    user.passwordHash = await bcrypt.hash(newPassword, 10);
+    await this.userRepository.save(user);
+
+    return {
+      success: true,
+      message: 'Đổi mật khẩu thành công. Vui lòng sử dụng mật khẩu mới cho lần đăng nhập tiếp theo.',
+    };
+  }
+
+  async forgotPassword(email: string) {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!normalizedEmail) {
+      throw new BadRequestException('Vui lòng nhập địa chỉ email.');
+    }
+    if (!this.passwordResetTokenRepository) {
+      throw new ServiceUnavailableException('Dịch vụ khôi phục mật khẩu chưa sẵn sàng.');
+    }
+
+    const genericResponse = {
+      success: true,
+      message:
+        'Nếu email tồn tại trong hệ thống, liên kết đặt lại mật khẩu (hiệu lực 15 phút) đã được gửi tới hộp thư của bạn.',
+    };
+
+    const user = await this.userRepository.findOne({ where: { email: normalizedEmail } });
+    if (!user || user.isActive === false) {
+      return genericResponse;
+    }
+
+    const now = new Date();
+    // Vô hiệu hóa các token chưa sử dụng trước đó của cùng tài khoản
+    if (typeof this.passwordResetTokenRepository.update === 'function') {
+      await this.passwordResetTokenRepository.update(
+        { userId: user.id, usedAt: IsNull() },
+        { usedAt: now },
+      );
+    }
+
+    const rawToken = generateRawResetToken();
+    const tokenHash = hashResetToken(rawToken);
+    const expiresAt = new Date(now.getTime() + PASSWORD_RESET_TTL_MS);
+
+    const tokenEntity = this.passwordResetTokenRepository.create({
+      userId: user.id,
+      tokenHash,
+      expiresAt,
+      usedAt: null,
+    });
+    await this.passwordResetTokenRepository.save(tokenEntity);
+
+    const resetUrl = buildPasswordResetUrl(rawToken);
+    await this.sendResetMail({
+      toEmail: user.email,
+      fullName: user.fullName,
+      resetUrl,
+      initiatedByAdmin: false,
+    });
+
+    return genericResponse;
+  }
+
+  async resetPassword(rawToken: string, newPassword: string) {
+    const cleanToken = String(rawToken || '').trim();
+    if (!cleanToken) {
+      throw new BadRequestException('Thiếu mã đặt lại mật khẩu.');
+    }
+    if (!newPassword || newPassword.length < 8) {
+      throw new BadRequestException('Mật khẩu mới phải có tối thiểu 8 ký tự.');
+    }
+    if (!this.passwordResetTokenRepository) {
+      throw new ServiceUnavailableException('Dịch vụ khôi phục mật khẩu chưa sẵn sàng.');
+    }
+
+    const tokenHash = hashResetToken(cleanToken);
+    const record = await this.passwordResetTokenRepository.findOne({
+      where: { tokenHash },
+    });
+
+    if (!record) {
+      throw new BadRequestException('Liên kết đặt lại mật khẩu không hợp lệ.');
+    }
+    if (record.usedAt) {
+      throw new BadRequestException('Liên kết đặt lại mật khẩu này đã được sử dụng.');
+    }
+    const now = new Date();
+    if (new Date(record.expiresAt).getTime() <= now.getTime()) {
+      throw new BadRequestException('Liên kết đặt lại mật khẩu đã hết hạn (quá 15 phút).');
+    }
+
+    const user = await this.userRepository.findOne({ where: { id: record.userId } });
+    if (!user || user.isActive === false) {
+      throw new BadRequestException('Tài khoản không khả dụng để đặt lại mật khẩu.');
+    }
+
+    user.passwordHash = await bcrypt.hash(newPassword, 10);
+    await this.userRepository.save(user);
+
+    record.usedAt = now;
+    await this.passwordResetTokenRepository.save(record);
+
+    return {
+      success: true,
+      message: 'Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới ngay bây giờ.',
+    };
+  }
+
+  protected async sendResetMail(params: {
+    toEmail: string;
+    fullName: string;
+    resetUrl: string;
+    initiatedByAdmin?: boolean;
+  }) {
+    return sendPasswordResetEmail(params);
   }
 
   // Bắn webhook thông báo đăng nhập sai sang n8n WF-01 Brute-force Defense

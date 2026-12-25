@@ -7,6 +7,8 @@ import { ProtectedRoute } from './components/guards/ProtectedRoute';
 import { CareersPage } from './pages/CareersPage';
 import { JobDetailPage } from './pages/JobDetailPage';
 import { LoginPage } from './pages/LoginPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { RecruitmentAdminPage } from './pages/RecruitmentAdminPage';
 import { EmployeeWorkspacePage } from './pages/EmployeeWorkspacePage';
 import { AdminSettingsPage } from './pages/AdminSettingsPage';
@@ -26,6 +28,8 @@ function App() {
             <Route path="/track" element={<ApplicationTrackingPage />} />
             <Route path="/track/:code" element={<ApplicationTrackingPage />} />
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             {/* 2. Tuyến Đường Phân Quyền Được Bảo Vệ (Protected Routes) */}
             {/* Bàn Điều Hành Tuyển Dụng ATS: HR, Manager, SuperAdmin */}

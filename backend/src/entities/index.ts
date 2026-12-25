@@ -16,4 +16,5 @@ export * from './offboarding-case.entity';
 export * from './employee-mood.entity';
 export * from './audit-log.entity';
 export * from './offer.entity';
+export * from './password-reset-token.entity';
 

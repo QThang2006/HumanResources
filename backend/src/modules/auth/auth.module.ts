@@ -7,11 +7,14 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './jwt.strategy';
 import { User } from '../../entities/user.entity';
+import { LoginSecurityState } from '../../entities/login-security-state.entity';
 import { PasswordResetToken } from '../../entities/password-reset-token.entity';
+import { AutomationSecretGuard } from '../../common/guards/automation-secret.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User, PasswordResetToken]),
+    TypeOrmModule.forFeature([User, LoginSecurityState, PasswordResetToken]),
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
@@ -25,7 +28,7 @@ import { PasswordResetToken } from '../../entities/password-reset-token.entity';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
+  providers: [AuthService, JwtStrategy, AutomationSecretGuard, RolesGuard],
   exports: [AuthService, PassportModule, JwtModule],
 })
 export class AuthModule {}

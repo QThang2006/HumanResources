@@ -47,7 +47,7 @@ function createInMemoryTokenRepo() {
 
 class TestableAuthService extends AuthService {
   constructor(userRepo, jwtService, tokenRepo) {
-    super(userRepo, jwtService, tokenRepo);
+    super(userRepo, jwtService, undefined, tokenRepo);
     this.sentMails = [];
   }
   async sendResetMail(params) {

@@ -18,4 +18,5 @@ export * from './audit-log.entity';
 export * from './offer.entity';
 export * from './password-reset-token.entity';
 export * from './notification.entity';
+export * from './login-security-state.entity';
 

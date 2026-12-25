@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, FileCheck2, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
-import { offboardingApi, type OffboardingCase, type OffboardingInput } from '../api/offboarding.api';
+import { offboardingApi, type OffboardingCase, type OffboardingInput, type OffboardingHandoverInput } from '../api/offboarding.api';
 import { usersApi } from '../api/users.api';
 import type { User } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -128,6 +128,17 @@ export function OffboardingPanel({ active = true }: { active?: boolean }) {
   };
 
   const detail = records.find(record => record.id === expanded);
+  const confirmHandover = async (id: number, input: OffboardingHandoverInput) => {
+    if (lock.current) throw new Error('Hồ sơ đang được xử lý. Hãy thử lại sau.');
+    lock.current = true; setBusy(true);
+    try {
+      const result = await offboardingApi.confirmHandover(id, input);
+      if (alive.current) {
+        setRecords(current => current.map(record => record.id === id ? result.offboarding : record));
+        setToast({ message: result.message, success: true });
+      }
+    } finally { lock.current = false; if (alive.current) setBusy(false); }
+  };
   const pickerEmployees = eligible.filter(employee => `${employee.fullName} ${employee.email} ${employee.departmentName || ''}`.toLocaleLowerCase('vi').includes(pickerQuery.trim().toLocaleLowerCase('vi')));
   const filters = [['ALL','Tất cả'], ['APPROVED','Chờ điều phối'], ['IN_PROGRESS','Đang xử lý'], ['ATTENTION','Cần xử lý lại'], ['COMPLETED','Đã đóng'], ['CANCELLED','Đã hủy']] as const;
   return <section className="tv4-offboarding" aria-labelledby="tv4-offboarding-title">
@@ -190,6 +201,6 @@ export function OffboardingPanel({ active = true }: { active?: boolean }) {
         {!visible.length && !loadError && <div className="tv4-off-empty"><FileCheck2 size={28} aria-hidden="true" /><h4>{records.length ? 'Không có hồ sơ phù hợp' : 'Chưa có hồ sơ thôi việc'}</h4><p>{records.length ? 'Thay đổi từ khóa hoặc bộ lọc để xem hồ sơ.' : 'Tạo hồ sơ để bắt đầu điều phối thông báo liên phòng ban.'}</p></div>}
       </>}
     </>}
-    {detail && active && <OffboardingDetailsDrawer record={detail} departmentName={employees.find(employee => employee.id === detail.employee.id)?.departmentName} busy={busy} confirmingRetry={retryId === detail.id} onClose={() => { setExpanded(null); setRetryId(null); }} onRequestRetry={() => setRetryId(detail.id)} onCancelRetry={() => setRetryId(null)} onConfirmRetry={() => void retry()} onCancelCase={() => updateLifecycle('cancel', detail.id)} onFinalizeCase={() => updateLifecycle('finalize', detail.id)} />}
+    {detail && active && <OffboardingDetailsDrawer record={detail} departmentName={employees.find(employee => employee.id === detail.employee.id)?.departmentName} busy={busy} confirmingRetry={retryId === detail.id} onClose={() => { setExpanded(null); setRetryId(null); }} onRequestRetry={() => setRetryId(detail.id)} onCancelRetry={() => setRetryId(null)} onConfirmRetry={() => void retry()} onCancelCase={() => updateLifecycle('cancel', detail.id)} onFinalizeCase={() => updateLifecycle('finalize', detail.id)} onConfirmHandover={input => confirmHandover(detail.id, input)} />}
   </section>;
 }

@@ -26,6 +26,11 @@ jobs:
           cache: 'npm'
           cache-dependency-path: backend/package-lock.json
 
+      - name: Validate deployment scripts
+        run: |
+          bash -n deploy/receive-deploy.sh deploy/deploy-production.sh
+          node --test scripts/test-deploy.test.cjs
+
       - name: Install dependencies
         run: cd backend && npm ci
 
@@ -255,8 +260,12 @@ jobs:
   deploy-to-vps:
     name: Deploy Pure Docker to VPS
     needs: [build-and-push-backend, build-and-push-frontend]
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: hr-production-deploy
+      cancel-in-progress: false
 
     steps:
       - name: Checkout repository
@@ -269,24 +278,33 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Pull Versioned Images & Package Single Deploy Archive
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
+          set -euo pipefail
           IMAGE_TAG="${GITHUB_SHA}"
-          BACKEND_IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/hr-backend:${IMAGE_TAG}"
-          FRONTEND_IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/hr-frontend:${IMAGE_TAG}"
+          BACKEND_IMAGE="${DOCKER_USERNAME}/hr-backend:${IMAGE_TAG}"
+          FRONTEND_IMAGE="${DOCKER_USERNAME}/hr-frontend:${IMAGE_TAG}"
+          PACKAGE_DIR="$(mktemp -d "${RUNNER_TEMP}/hr-deploy.XXXXXX")"
+          trap 'rm -rf -- "${PACKAGE_DIR}"' EXIT
 
           docker pull "${BACKEND_IMAGE}"
           docker pull "${FRONTEND_IMAGE}"
 
           echo "📦 Đang đóng gói 2 Docker Images (${IMAGE_TAG})..."
-          docker save "${BACKEND_IMAGE}" "${FRONTEND_IMAGE}" | gzip > /tmp/hr-images.tar.gz
+          docker save "${BACKEND_IMAGE}" "${FRONTEND_IMAGE}" | gzip > "${PACKAGE_DIR}/hr-images.tar.gz"
+          gzip -t "${PACKAGE_DIR}/hr-images.tar.gz"
 
           echo "📦 Gộp cấu hình + 2 Docker Images vào 1 gói duy nhất..."
-          tar -cf /tmp/deploy-all.tar \
+          tar -cf "${RUNNER_TEMP}/deploy-all.tar" \
             docker-compose.app.yml \
             deploy/deploy-production.sh \
             deploy/nginx/hr-enterprise.conf \
-            -C /tmp hr-images.tar.gz
-          ls -lh /tmp/deploy-all.tar
+            -C "${PACKAGE_DIR}" hr-images.tar.gz
+          tar -tf "${RUNNER_TEMP}/deploy-all.tar"
+          ARCHIVE_SHA256="$(sha256sum "${RUNNER_TEMP}/deploy-all.tar" | cut -d ' ' -f 1)"
+          printf 'ARCHIVE_SHA256=%s\n' "${ARCHIVE_SHA256}" >> "${GITHUB_ENV}"
+          ls -lh "${RUNNER_TEMP}/deploy-all.tar"
 
       - name: Stream Package & Deploy via Single SSH Connection
         env:
@@ -297,11 +315,16 @@ jobs:
           DOCKER_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
+          set -euo pipefail
           mkdir -p ~/.ssh
           printf '%s\n' "${VPS_SSH_KEY}" | tr -d '\r' > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
 
-          IPS=$(getent ahostsv4 "${VPS_HOST}" | awk '{print $1}' | sort -u | shuf)
+          # Quote every remote argument, including the receiver script itself.
+          printf -v REMOTE_COMMAND '%q ' bash -c "$(cat deploy/receive-deploy.sh)" -- \
+            "${DOCKER_USERNAME}" "${IMAGE_TAG}" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "${ARCHIVE_SHA256}"
+
+          IPS=$(getent ahostsv4 "${VPS_HOST}" | awk '{print $1}' | sort -u | shuf) || IPS=""
           if [ -z "${IPS}" ]; then
             IPS="${VPS_HOST}"
           fi
@@ -320,13 +343,7 @@ jobs:
               -o ServerAliveInterval=15 \
               -o ServerAliveCountMax=20 \
               "${VPS_USERNAME}@${TARGET_IP}" \
-              "set -euo pipefail
-               mkdir -p /var/www/HumanResources/deploy/nginx
-               tar -xf - --no-same-owner -C /var/www/HumanResources
-               mv /var/www/HumanResources/hr-images.tar.gz /tmp/hr-images.tar.gz
-               chmod +x /var/www/HumanResources/deploy/deploy-production.sh
-               DOCKER_USERNAME='${DOCKER_USERNAME}' IMAGE_TAG='${IMAGE_TAG}' IMAGES_ARCHIVE='/tmp/hr-images.tar.gz' \
-                 bash /var/www/HumanResources/deploy/deploy-production.sh </dev/null" < /tmp/deploy-all.tar
+              "${REMOTE_COMMAND}" < "${RUNNER_TEMP}/deploy-all.tar"
             SSH_RC=$?
             set -e
 

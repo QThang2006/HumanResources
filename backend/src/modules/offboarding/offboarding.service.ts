@@ -234,6 +234,33 @@ export class OffboardingService {
     return { message: 'Đã hủy hồ sơ. Trạng thái tài khoản được giữ nguyên.', offboarding: await this.findOneView(id) };
   }
 
+  async confirmHandover(id: number, body: Record<string, unknown>) {
+    const fields = {
+      itHandoverConfirmed: 'itHandoverConfirmedAt',
+      financeSettled: 'financeSettledAt',
+      workHandoverConfirmed: 'workHandoverConfirmedAt',
+    } as const;
+    if (!Number.isSafeInteger(id) || id <= 0) throw new BadRequestException('Mã hồ sơ không hợp lệ.');
+    if (!body || typeof body !== 'object' || Array.isArray(body) || !Object.keys(body).length ||
+      Object.keys(body).some(key => !Object.prototype.hasOwnProperty.call(fields, key) || body[key] !== true)) {
+      throw new BadRequestException('Chỉ gửi các mục bàn giao cần xác nhận với giá trị true.');
+    }
+    await this.withLockedCase(id, async (record, _user, manager) => {
+      if (record.status === OffboardingStatus.CANCELLED) {
+        throw new BadRequestException('Hồ sơ đã hủy nên không thể xác nhận bàn giao.');
+      }
+      const now = new Date();
+      let changed = false;
+      for (const key of Object.keys(body) as Array<keyof typeof fields>) {
+        const field = fields[key];
+        if (!record[field]) { record[field] = now; changed = true; }
+      }
+      // Immutable confirmation times; repeat requests do not overwrite the first confirmation.
+      if (changed) await manager.getRepository(OffboardingCase).save(record);
+    });
+    return { message: 'Đã lưu xác nhận bàn giao.', offboarding: await this.findOneView(id) };
+  }
+
   async finalize(id: number, now = new Date()) {
     await this.withLockedCase(id, async (record, user, manager) => {
       if (record.status === OffboardingStatus.CANCELLED) throw new BadRequestException('Hồ sơ đã hủy nên không thể đóng.');
@@ -317,6 +344,13 @@ export class OffboardingService {
       status: record.status === OffboardingStatus.COMPLETED && !record.finalizedAt ? OffboardingStatus.IN_PROGRESS : record.status,
       finalizedAt: record.finalizedAt ?? null,
       managesDepartments: departments.filter(department => department.managerId === record.userId).map(({ id, name }) => ({ id, name })),
+      handover: {
+        itHandoverConfirmedAt: record.itHandoverConfirmedAt ?? null,
+        financeSettledAt: record.financeSettledAt ?? null,
+        workHandoverConfirmedAt: record.workHandoverConfirmedAt ?? null,
+        completedCount: [record.itHandoverConfirmedAt, record.financeSettledAt, record.workHandoverConfirmedAt].filter(Boolean).length,
+        totalCount: 3,
+      },
       delivery: {
         itNotified: Boolean(record.itNotifiedAt),
         financeNotified: Boolean(record.financeNotifiedAt),

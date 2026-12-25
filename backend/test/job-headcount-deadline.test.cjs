@@ -16,6 +16,8 @@ const { Offer } = require('../dist/entities/offer.entity.js');
 const { Interview, InterviewResult } = require('../dist/entities/interview.entity.js');
 const { User, UserRole } = require('../dist/entities/user.entity.js');
 const { OnboardingTask } = require('../dist/entities/onboarding-task.entity.js');
+const { TrainingCourse } = require('../dist/entities/training-course.entity.js');
+const { EmployeeTraining } = require('../dist/entities/employee-training.entity.js');
 
 test('job deadline helpers respect Vietnam calendar day across timezones', () => {
   const originalZone = process.env.TZ;
@@ -267,6 +269,18 @@ test('ApplicationsService.hireCandidate auto-closes job only once hiredCount >= 
           return {
             create: (value) => value,
             save: async (rows) => rows,
+          };
+        }
+        if (entity === TrainingCourse) {
+          return {
+            find: async () => [],
+          };
+        }
+        if (entity === EmployeeTraining) {
+          return {
+            create: (value) => value,
+            save: async (rows) => rows,
+            countBy: async () => 0,
           };
         }
         throw new Error('Unexpected entity: ' + entity?.name);

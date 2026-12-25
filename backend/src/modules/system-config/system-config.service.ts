@@ -3,10 +3,15 @@ import {
   BadRequestException,
   Injectable,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { GeminiService } from '../core/ai/gemini.service';
 import { VectorService } from '../core/ai/vector.service';
 import { ConfigService } from '@nestjs/config';
+import { AuditLog } from '../../entities/audit-log.entity';
+import { CreateAuditLogDto } from './dto/automation.dto';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -16,6 +21,10 @@ export class SystemConfigService {
       private readonly configService: ConfigService,
       private readonly geminiService: GeminiService,
       @Optional() private readonly vectorService?: VectorService,
+      @Optional()
+      @InjectRepository(AuditLog)
+      private readonly auditLogRepository?: Repository<AuditLog>,
+      @Optional() private readonly dataSource?: DataSource,
   ) {}
 
   getConfig() {
@@ -229,6 +238,117 @@ BẮT BUỘC chỉ trả về JSON:
         model: this.geminiService.getModelName(),
       };
     }
+  }
+
+  async createAuditLog(dto: CreateAuditLogDto) {
+    if (!this.auditLogRepository) {
+      throw new ServiceUnavailableException('Kho lưu trữ AuditLog chưa sẵn sàng.');
+    }
+
+    const action = String(dto?.action || '').trim();
+    if (!action || action.length > 100 || !/^[A-Za-z0-9_.:-]+$/.test(action)) {
+      throw new BadRequestException('Mã hành động kiểm toán (action) không hợp lệ.');
+    }
+
+    const actorIp = String(dto?.actorIp || '127.0.0.1').trim().slice(0, 100);
+    const targetEmail = dto?.targetEmail
+      ? String(dto.targetEmail).trim().slice(0, 255)
+      : null;
+
+    let serializedDetails: string | null = null;
+    if (dto?.details !== undefined && dto?.details !== null) {
+      if (typeof dto.details === 'string') {
+        serializedDetails = dto.details.slice(0, 65000);
+      } else if (typeof dto.details === 'object') {
+        serializedDetails = JSON.stringify(dto.details).slice(0, 65000);
+      } else {
+        serializedDetails = String(dto.details).slice(0, 65000);
+      }
+    }
+
+    const entity = this.auditLogRepository.create({
+      action,
+      actorIp,
+      targetEmail: targetEmail ?? undefined,
+      details: serializedDetails ?? undefined,
+    });
+    const saved = await this.auditLogRepository.save(entity);
+
+    return {
+      id: saved.id,
+      action: saved.action,
+      actorIp: saved.actorIp,
+      targetEmail: saved.targetEmail ?? null,
+      details: saved.details ?? null,
+      createdAt: saved.createdAt ?? new Date(),
+    };
+  }
+
+  async getDatabaseMetrics() {
+    if (!this.dataSource) {
+      throw new ServiceUnavailableException('Kết nối cơ sở dữ liệu chưa sẵn sàng.');
+    }
+
+    const dbName = String(
+      this.configService.get<string>('DB_DATABASE') ||
+        process.env.DB_DATABASE ||
+        'hr_enterprise_db',
+    ).trim();
+
+    if (!/^[a-zA-Z0-9_]{1,64}$/.test(dbName)) {
+      throw new BadRequestException('Tên cơ sở dữ liệu cấu hình không hợp lệ.');
+    }
+
+    const rows = await this.dataSource.query(
+      `SELECT
+         table_schema AS db_name,
+         ROUND(COALESCE(SUM(data_length + index_length), 0) / 1024 / 1024, 2) AS total_size_mb,
+         COUNT(*) AS table_count
+       FROM information_schema.tables
+       WHERE table_schema = ?
+       GROUP BY table_schema`,
+      [dbName],
+    );
+
+    const row = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+    const totalSizeMb = Number(row?.total_size_mb ?? 0);
+    const tableCount = Number(row?.table_count ?? 0);
+    const resolvedDbName = String(row?.db_name || dbName);
+
+    return {
+      db_name: resolvedDbName,
+      total_size_mb: totalSizeMb,
+      table_count: tableCount,
+      dbName: resolvedDbName,
+      totalSizeMb,
+      tableCount,
+      measuredAt: new Date().toISOString(),
+    };
+  }
+
+  async cleanupOldAuditLogs(retentionDays = 90) {
+    if (!this.auditLogRepository) {
+      throw new ServiceUnavailableException('Kho lưu trữ AuditLog chưa sẵn sàng.');
+    }
+
+    const parsedDays = Number(retentionDays ?? 90);
+    if (!Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 3650) {
+      throw new BadRequestException('retentionDays phải là số nguyên từ 1 đến 3650 ngày.');
+    }
+
+    const cutoffDate = new Date(Date.now() - parsedDays * 24 * 60 * 60 * 1000);
+    const result = await this.auditLogRepository
+      .createQueryBuilder()
+      .delete()
+      .from(AuditLog)
+      .where('created_at < :cutoffDate', { cutoffDate })
+      .execute();
+
+    return {
+      deletedCount: Number(result?.affected ?? 0),
+      retentionDays: parsedDays,
+      cutoffDate: cutoffDate.toISOString(),
+    };
   }
 
   private setEnvValue(

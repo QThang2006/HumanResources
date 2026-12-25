@@ -1,0 +1,292 @@
+{
+  "name": "[TV3] WF-01c: Outbox Retry (gửi lại cảnh báo burnout bị lỡ)",
+  "id": "wf-01c-outbox-retry",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/5 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "8caef90e-9571-54d3-b92b-5c1b1a746f37",
+      "name": "Schedule Every 5 Min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/pending-webhooks' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "de10da3a-8aa7-579e-b9a0-bfa61a2e2e30",
+      "name": "HTTP API Find Pending Webhooks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.webhook_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ typeof $json.payload === 'string' ? $json.payload : JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "4361fd96-89e5-523b-a686-184e68e766f0",
+      "name": "HTTP Request Replay",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tv3-webhook-auth",
+          "name": "TV3 Webhook Secret"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/pending-webhooks/' + $('API Find Pending Webhooks').item.json.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ success: $json.error ? 0 : 1, lastError: $json.error ? String((typeof $json.error === 'object' && $json.error.message) || $json.error).slice(0, 480) : null }) }}"
+      },
+      "id": "966b6291-df2c-5b79-81b2-d706f5af459b",
+      "name": "HTTP API Mark Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/workflow-runs' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const found = $('API Find Pending Webhooks').all().filter(i => i.json.id); const sent = $('HTTP Request Replay').all(); const ok = sent.filter(i => !i.json.error).length; const processed = found.length; const failed = processed - ok; const status = failed === 0 ? 'SUCCESS' : (ok > 0 ? 'PARTIAL' : 'FAILED'); return JSON.stringify({ runId: 'wf01c-' + Date.now().toString(36), workflow: 'WF-01c', triggerType: 'CRON', processed, succeeded: ok, failed, status, details: { ids: found.map(i => i.json.id) } }); })() }}"
+      },
+      "id": "2c23f877-7b28-519b-9658-d876d9c860a0",
+      "name": "HTTP API Log Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        300
+      ],
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "1c234869-b12a-4b91-9a7e-1b992b6264d2",
+      "name": "API Find Pending Webhooks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "2b9c06c2-0563-4f3a-8cee-1e9ee83ba4d4",
+      "name": "API Mark Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "84a51557-d3e4-4fc9-bcab-f9d5f46741f8",
+      "name": "API Log Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Every 5 Min": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Find Pending Webhooks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Find Pending Webhooks": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request Replay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request Replay": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Mark Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Mark Result": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Find Pending Webhooks": {
+      "main": [
+        [
+          {
+            "node": "API Find Pending Webhooks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Mark Result": {
+      "main": [
+        [
+          {
+            "node": "API Mark Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Run": {
+      "main": [
+        [
+          {
+            "node": "API Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "versionId": "v6-gdC-01c",
+  "pinData": {},
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "hr-tech-n8n-tv3"
+  },
+  "tags": [
+    {
+      "name": "TV3-Onboarding"
+    },
+    {
+      "name": "Scheduled"
+    },
+    {
+      "name": "GD-C"
+    }
+  ]
+}

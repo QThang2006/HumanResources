@@ -1,0 +1,234 @@
+{
+  "name": "[TV3] WF-E: Error Handler (Error Workflow dùng chung)",
+  "id": "wf-e-error-handler",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "5565ee5f-52fe-5852-894f-14aa6628930a",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/config/admin-chat' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "3f4530d5-ca0e-570f-84d8-5d64d66bf253",
+      "name": "HTTP API Get Admin Chat",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// WF-E | Chuẩn hóa thông tin lỗi từ Error Trigger\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst x = $('Error Trigger').first().json || {};\nconst ex = x.execution || {};\nconst wf = x.workflow || {};\nconst err = ex.error || {};\nconst mode = String(ex.mode || '');\nconst trigger = mode === 'webhook' ? 'WEBHOOK' : (mode === 'trigger' ? 'CRON' : 'MANUAL');\nconst message = String(err.message || 'Lỗi không xác định').slice(0, 500);\nconst node = String(ex.lastNodeExecuted || (err.node && err.node.name) || '');\nconst runId = 'err-' + String(ex.id || Date.now());\nconst text = [\n  '🛑 <b>WORKFLOW BỊ LỖI</b>', '',\n  '🔧 <b>Workflow:</b> ' + esc(wf.name || wf.id || 'không rõ'),\n  '📍 <b>Node cuối:</b> ' + esc(node || 'không rõ'),\n  '🆔 <b>Execution:</b> ' + esc(ex.id || ''),\n  '💬 <b>Lỗi:</b> ' + esc(message)\n].join('\\n').substring(0, 4000);\nreturn [{ json: { runId, workflowName: String(wf.name || wf.id || 'unknown').slice(0, 32), trigger, message, node, text,\n  details: JSON.stringify({ executionId: ex.id || null, node, message, url: ex.url || null }) } }];"
+      },
+      "id": "c4adf99b-9943-54fd-8987-7a9516e6cdf1",
+      "name": "Code Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/workflow-runs' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ runId: $json.runId, workflow: $json.workflowName, triggerType: $json.trigger, processed: 0, succeeded: 0, failed: 1, status: 'FAILED', details: $json.details }) }}"
+      },
+      "id": "0cfd74d5-9084-5efc-96c7-4a61f2d523dd",
+      "name": "HTTP API Log Error",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('API Get Admin Chat').first().json.admin_chat_id }}",
+        "text": "={{ $('Code Format Error').first().json.text }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "8c4ac462-b09e-528c-af33-9f304b6c448f",
+      "name": "Telegram Notify Admin",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "6317e120-aacc-4648-a08e-e44eb561e62d",
+      "name": "API Get Admin Chat",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "00afd287-5805-4925-b6f9-f1945e90fa76",
+      "name": "API Log Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Get Admin Chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Get Admin Chat": {
+      "main": [
+        [
+          {
+            "node": "Code Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Format Error": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Log Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Log Error": {
+      "main": [
+        [
+          {
+            "node": "Telegram Notify Admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Get Admin Chat": {
+      "main": [
+        [
+          {
+            "node": "API Get Admin Chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Error": {
+      "main": [
+        [
+          {
+            "node": "API Log Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "versionId": "v5-gdB-e",
+  "pinData": {},
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "hr-tech-n8n-tv3"
+  },
+  "tags": [
+    {
+      "name": "TV3-Onboarding"
+    },
+    {
+      "name": "GD-B"
+    }
+  ]
+}

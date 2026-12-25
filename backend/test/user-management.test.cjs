@@ -2,12 +2,14 @@ require('reflect-metadata');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
-const mysql = require('mysql2/promise');
+const fs = require('node:fs');
+const path = require('node:path');
+const { ConfigService } = require('@nestjs/config');
 const bcrypt = require('bcrypt');
 const { Test } = require('@nestjs/testing');
 const { TypeOrmModule } = require('@nestjs/typeorm');
 const { ConfigModule } = require('@nestjs/config');
-const { DataSource } = require('typeorm');
+const { DataSource, Repository } = require('typeorm');
 const entities = require('../dist/entities');
 const { InterviewDelivery } = require('../dist/modules/applications/interview-delivery.entity');
 const { UsersModule } = require('../dist/modules/users/users.module');
@@ -15,30 +17,41 @@ const { AuthModule } = require('../dist/modules/auth/auth.module');
 const { N8nService } = require('../dist/modules/core/automation/n8n.service');
 const { TransformInterceptor } = require('../dist/common/interceptors/transform.interceptor');
 
-test('TV4 account management with isolated database and real authenticated HTTP', { timeout: 60000 }, async t => {
-  if (!process.env.TV4_TEST_DB_PASSWORD) throw Error('Set TV4_TEST_DB_PASSWORD for disposable localhost tests.');
-  const database = 'hr_tv4_users_test_' + randomBytes(8).toString('hex');
-  const options = { host: '127.0.0.1', port: Number(process.env.TV4_TEST_DB_PORT || 3307), user: 'root', password: process.env.TV4_TEST_DB_PASSWORD };
-  const admin = await mysql.createConnection(options);
-  let app;
+test('TV4 account management with isolated database and real authenticated HTTP', { timeout: 60000, skip: process.env.TV4_LOCAL_MYSQL_TEST !== '1' }, async t => {
+  const env = require('dotenv').parse(fs.readFileSync(path.resolve(__dirname, '../.env')));
+  assert.ok(['localhost', '127.0.0.1'].includes(env.DB_HOST));
+  assert.notEqual(env.DB_USERNAME, 'root', 'Use the normal application database account.');
+  const prefix = 'tv4_users_test_' + randomBytes(6).toString('hex') + '_';
+  const secret = randomBytes(32).toString('hex');
+  let app, db;
   t.after(async () => {
+    if (db?.isInitialized) {
+      const runner = db.createQueryRunner(); await runner.connect();
+      try {
+        const tables = await runner.query('SELECT table_name AS name FROM information_schema.tables WHERE table_schema=DATABASE()');
+        const names = tables.map(row => row.name).filter(name => name.startsWith(prefix));
+        assert.ok(names.every(name => /^tv4_users_test_[a-f0-9]{12}_[a-z0-9_]+$/.test(name)));
+        await runner.query('SET FOREIGN_KEY_CHECKS=0');
+        try { for (const name of names) await runner.query('DROP TABLE IF EXISTS `' + name + '`'); }
+        finally { await runner.query('SET FOREIGN_KEY_CHECKS=1'); }
+        console.log('CLEANUP: removed ' + names.length + ' isolated user-management tables.');
+      } finally { await runner.release(); }
+    }
     if (app) await app.close();
-    if (!/^hr_tv4_users_test_[a-f0-9]{16}$/.test(database)) throw Error('Refuse unknown cleanup target');
-    await admin.query('DROP DATABASE IF EXISTS `' + database + '`');
-    await admin.end();
   });
-  await admin.query('CREATE DATABASE `' + database + '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
   const module = await Test.createTestingModule({ imports: [
     ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
-    TypeOrmModule.forRoot({ type: 'mysql', host: options.host, port: options.port, username: options.user, password: options.password, database,
-      entities: [...Object.values(entities).filter(value => typeof value === 'function'), InterviewDelivery], synchronize: true, logging: false }),
+    TypeOrmModule.forRoot({ type: 'mysql', host: '127.0.0.1', port: Number(env.DB_PORT || 3306), username: env.DB_USERNAME, password: env.DB_PASSWORD, database: env.DB_DATABASE, entityPrefix: prefix,
+      entities: [...Object.values(entities).filter(value => typeof value === 'function'), InterviewDelivery], synchronize: false, logging: false }),
     AuthModule, UsersModule,
-  ] }).overrideProvider(N8nService).useValue({}).compile();
+  ] }).overrideProvider(ConfigService).useValue({ get: (key, fallback) => key === 'JWT_SECRET' ? secret : fallback }).overrideProvider(N8nService).useValue({}).compile();
   app = module.createNestApplication({ logger: false });
+  db = app.get(DataSource);
+  assert.ok(db.entityMetadatas.every(metadata => metadata.tableName.startsWith(prefix)));
+  await db.synchronize();
   app.setGlobalPrefix('api');
   app.useGlobalInterceptors(new TransformInterceptor());
   await app.listen(0, '127.0.0.1');
-  const db = app.get(DataSource);
   const users = db.getRepository(entities.User);
   const departments = db.getRepository(entities.Department);
   const deptA = await departments.save({ name: 'Phòng kiểm thử A', code: 'USER_A' });
@@ -79,7 +92,7 @@ test('TV4 account management with isolated database and real authenticated HTTP'
     assert.equal(saved.departmentId, deptB.id);
     assert.equal(saved.jobTitle, 'Kỹ sư chính');
     assert.equal(saved.role, 'MANAGER');
-    for (const body of [{}, { role: 'OWNER' }, { isActive: 'false' }, { departmentId: '1' }, { departmentId: 0 }, { jobTitle: 123 }, { jobTitle: 'x'.repeat(101) }, { email: 'changed@example.invalid' }, { managerId: 3 }, { departmentId: deptA.id, role: 'NO_ROLE' }]) {
+    for (const body of [{}, { role: 'OWNER' }, { isActive: 'false' }, { departmentId: '1' }, { departmentId: 0 }, { jobTitle: 123 }, { jobTitle: 'x'.repeat(101) }, { email: 'changed@example.invalid' }, { managerId: '3' }, { managerId: 0 }, { managerId: actors.target.id }, { departmentId: deptA.id, role: 'NO_ROLE' }]) {
       assert.equal((await request(targetPath, 'PATCH', body)).status, 400, JSON.stringify(body));
     }
     assert.equal((await request(targetPath + '/role', 'PATCH', { role: 'OWNER' })).status, 400);
@@ -96,7 +109,7 @@ test('TV4 account management with isolated database and real authenticated HTTP'
     assert.equal((await request(targetPath, 'PATCH', { role: 'SUPERADMIN' })).status, 400);
   });
   await t.test('old JWT uses the current role and disabling immediately rejects protected requests and login', async () => {
-    assert.equal((await request('/users', 'GET', undefined, 'target')).status, 403);
+    assert.equal((await request('/users', 'GET', undefined, 'target')).status, 200); // The prior test promoted target to MANAGER; main grants read access.
     assert.equal((await request(targetPath, 'PATCH', { role: 'HR' })).status, 200);
     assert.equal((await request('/users', 'GET', undefined, 'target')).status, 200);
     assert.equal((await request(targetPath, 'PATCH', { role: 'EMPLOYEE' })).status, 200);
@@ -136,4 +149,84 @@ test('TV4 account management with isolated database and real authenticated HTTP'
     const expected = JSON.parse(snapshot).filter(user => user.id !== empty.id);
     assert.deepEqual(JSON.parse(JSON.stringify(await users.find({ order: { id: 'ASC' } }))), expected);
   });
+  // SCRUM-20: the same protected HTTP routes, using only the prefixed fixture tables.
+  let managerB, worker, sequence = 0;
+  const create = (patch = {}) => request('/users', 'POST', {
+    fullName: 'Manager sync QA', email: `manager-sync-${++sequence}@example.invalid`, password,
+    role: 'EMPLOYEE', jobTitle: 'Specialist', departmentId: deptA.id, ...patch,
+  });
+  await t.test('SCRUM-20 creates with department head or explicit override; reads expose IDs without password hashes', async () => {
+    managerB = await users.save({ email: 'head-b@example.invalid', fullName: 'Head B', passwordHash, role: 'MANAGER', isActive: true, departmentId: deptB.id });
+    await departments.update(deptA.id, { managerId: actors.manager.id });
+    await departments.update(deptB.id, { managerId: managerB.id });
+    const defaults = await create(); assert.equal(defaults.status, 201);
+    worker = defaults.data.user;
+    assert.equal(worker.managerId, actors.manager.id);
+    assert.equal(defaults.data.user.passwordHash, undefined);
+    const custom = await create({ managerId: managerB.id }); assert.equal(custom.data.user.managerId, managerB.id);
+    const none = await create({ managerId: null }); assert.equal(none.data.user.managerId, null);
+    const hrDept = await departments.save({ name: 'People QA', code: 'SYNC_HR', managerId: actors.hr.id });
+    const hrDefault = await create({ departmentId: hrDept.id }); assert.equal(hrDefault.data.user.managerId, actors.hr.id);
+    const roster = await request('/users'); assert.equal(roster.data.find(person => person.id === worker.id).managerId, actors.manager.id);
+    assert.ok(!JSON.stringify(roster.data).includes('passwordHash'));
+    const lookup = await request('/users/departments'); assert.equal(lookup.data.find(department => department.id === deptB.id).managerId, managerB.id);
+  });
+  await t.test('SCRUM-20 transfer automatically changes direct manager, while explicit and unrelated updates are respected', async () => {
+    const endpoint = `/users/${worker.id}`;
+    assert.equal((await request(endpoint, 'PATCH', { departmentId: deptB.id })).status, 200);
+    assert.equal((await users.findOneBy({ id: worker.id })).managerId, managerB.id);
+    await request(endpoint, 'PATCH', { managerId: actors.hr.id });
+    await request(endpoint, 'PATCH', { jobTitle: 'Senior specialist', departmentId: deptB.id });
+    assert.equal((await users.findOneBy({ id: worker.id })).managerId, actors.hr.id);
+    await request(endpoint, 'PATCH', { departmentId: deptA.id, managerId: managerB.id });
+    assert.equal((await users.findOneBy({ id: worker.id })).managerId, managerB.id);
+    await request(endpoint, 'PATCH', { departmentId: deptB.id, managerId: null });
+    assert.equal((await users.findOneBy({ id: worker.id })).managerId, null);
+  });
+  await t.test('SCRUM-20 invalid/inactive/self managers reject the entire update; create validation is also enforced', async () => {
+    const inactive = await users.save({ email: 'inactive-head@example.invalid', fullName: 'Inactive manager', passwordHash, role: 'MANAGER', isActive: false });
+    const snapshot = JSON.stringify(await users.findOneBy({ id: worker.id }));
+    for (const managerId of [worker.id, inactive.id, actors.employee.id, actors.admin.id, 999999, '3', 0]) {
+      assert.equal((await request(`/users/${worker.id}`, 'PATCH', { departmentId: deptA.id, managerId })).status, 400);
+      assert.equal(JSON.stringify(await users.findOneBy({ id: worker.id })), snapshot);
+    }
+    const before = await users.count(); assert.equal((await create({ managerId: inactive.id })).status, 400); assert.equal(await users.count(), before);
+  });
+  await t.test('SCRUM-20 deactivation removes leadership; a department with no eligible head clears default reporting', async () => {
+    assert.equal((await request(`/users/${managerB.id}`, 'PATCH', { isActive: false })).status, 200);
+    assert.equal((await departments.findOneBy({ id: deptB.id })).managerId, null);
+    assert.equal((await request(`/users/${worker.id}`, 'PATCH', { departmentId: deptA.id })).status, 200);
+    assert.equal((await request(`/users/${worker.id}`, 'PATCH', { departmentId: deptB.id })).status, 200);
+    assert.equal((await users.findOneBy({ id: worker.id })).managerId, null);
+    assert.equal((await request(`/users/${worker.id}`, 'PATCH', { managerId: managerB.id })).status, 400);
+    assert.equal((await request(`/users/${actors.manager.id}/role`, 'PATCH', { role: 'EMPLOYEE' })).status, 200);
+    assert.equal((await departments.findOneBy({ id: deptA.id })).managerId, null);
+  });
+  await t.test('SCRUM-20 a failed user write rolls back removal of department leadership', async () => {
+    const head = await users.save({ email: 'atomic-head@example.invalid', fullName: 'Atomic head', passwordHash, role: 'MANAGER', isActive: true, departmentId: deptA.id });
+    await departments.update(deptA.id, { managerId: head.id });
+    const original = Repository.prototype.save;
+    Repository.prototype.save = function(entity, ...args) {
+      if (this.target === entities.User && entity.id === head.id && entity.isActive === false) throw Error('Intentional isolated rollback test');
+      return original.call(this, entity, ...args);
+    };
+    try { assert.equal((await request(`/users/${head.id}`, 'PATCH', { isActive: false })).status, 500); }
+    finally { Repository.prototype.save = original; }
+    assert.equal((await users.findOneBy({ id: head.id })).isActive, true);
+    assert.equal((await departments.findOneBy({ id: deptA.id })).managerId, head.id);
+  });
+  await t.test('SCRUM-20 concurrent transfer and head deactivation stay atomic and clear the head', async () => {
+    await request(`/users/${managerB.id}`, 'PATCH', { isActive: true });
+    await departments.update(deptB.id, { managerId: managerB.id });
+    await request(`/users/${worker.id}`, 'PATCH', { departmentId: deptA.id });
+    const results = await Promise.all([
+      request(`/users/${worker.id}`, 'PATCH', { departmentId: deptB.id }),
+      request(`/users/${managerB.id}`, 'PATCH', { isActive: false }),
+    ]);
+    assert.deepEqual(results.map(result => result.status), [200, 200]);
+    assert.equal((await departments.findOneBy({ id: deptB.id })).managerId, null);
+    assert.equal((await users.findOneBy({ id: managerB.id })).isActive, false);
+    assert.equal((await users.findOneBy({ id: worker.id })).departmentId, deptB.id);
+  });
+
 });

@@ -16,6 +16,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { AdminResetPasswordDto } from '../auth/dto/password.dto';
 
 @Controller('users')
 export class UsersController {
@@ -67,6 +68,7 @@ export class UsersController {
         phone?: string;
         jobTitle?: string;
         departmentId?: number;
+        managerId?: number | null;
         role: UserRole;
       },
   ) {
@@ -84,6 +86,7 @@ export class UsersController {
       @Body()
       body: {
         departmentId?: number;
+        managerId?: number | null;
         jobTitle?: string;
         role?: UserRole;
         isActive?: boolean;
@@ -120,6 +123,16 @@ export class UsersController {
       @CurrentUser('id') currentUserId: number,
   ) {
     return this.usersService.deleteUser(id, currentUserId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPERADMIN)
+  @Post(':id/reset-password')
+  async adminResetPassword(
+      @Param('id', ParseIntPipe) id: number,
+      @Body() body: AdminResetPasswordDto,
+  ) {
+    return this.usersService.adminResetPassword(id, body);
   }
 
   // =========================================================

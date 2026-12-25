@@ -1,0 +1,421 @@
+{
+  "name": "[TV3] WF-01b: Case SLA Sweeper (Nhắc & Leo thang ca burnout)",
+  "id": "wf-01b-case-sweeper",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/15 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "9d66e806-d2a1-542f-834a-75437add845a",
+      "name": "Schedule Every 15 Min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/cases/overdue' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "3e396b8b-72a7-58d7-a137-440298dc2d7e",
+      "name": "HTTP API Find Overdue Cases",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "57176b33-73c5-5127-bd00-ce1027131f25",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "REMIND",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "REMIND"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "28748527-18d9-5d24-9cbd-3445a9523812",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "ESCALATE_L2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "id": "8ab615c9-3c77-5f82-bd92-4566a6cda54c",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "ESCALATE_L3",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "or"
+              },
+              "renameOutput": true,
+              "outputKey": "ESCALATE"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "41a9a1de-3519-5a09-b9bc-5137b9c73d06",
+      "name": "Switch Escalation Level",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.manager_chat_id }}",
+        "text": "={{ (() => { const esc = (x) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); const j = $json; return '⏰ <b>NHẮC XỬ LÝ CA #' + j.case_id + '</b>\\n\\n' + 'Ca ' + esc(j.severity) + ' của ' + esc(j.full_name) + ' (' + esc(j.dept_name) + ') đã quá hạn phản hồi ban đầu (' + j.age_hours + ' giờ).\\n' + '👉 <i>Vui lòng liên hệ nhân viên và xác nhận đã xử lý trên hệ thống.</i>'; })() }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "95d1a831-e2b3-5549-9f50-d1b84a803cbf",
+      "name": "Telegram Reminder",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        200
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.action === 'ESCALATE_L3' ? $json.director_chat_id : $json.hr_chat_id }}",
+        "text": "={{ (() => { const esc = (x) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); const j = $json; const lvl = j.action === 'ESCALATE_L3' ? 'CẤP 3 (BAN GIÁM ĐỐC)' : 'CẤP 2 (HR)'; return '🚨 <b>LEO THANG ' + lvl + ' - CA #' + j.case_id + '</b>\\n\\n' + 'Ca ' + esc(j.severity) + ' của ' + esc(j.full_name) + ' (' + esc(j.dept_name) + ') chưa được xác nhận xử lý sau ' + j.age_hours + ' giờ.\\n' + (j.crisis_flag ? '🆘 <b>Có dấu hiệu nội dung đáng lo ngại - cần liên hệ trực tiếp ngay.</b>\\n' : '') + '👉 <i>Đề nghị can thiệp và cập nhật trạng thái ca.</i>'; })() }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "aa127e43-c7fa-5a40-9319-c9a60f61504c",
+      "name": "Telegram Escalate",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        420
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/cases/' + $('API Find Overdue Cases').item.json.case_id + '/escalate' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: $('API Find Overdue Cases').item.json.action, delivered: $json.error ? 0 : 1 }) }}"
+      },
+      "id": "b420016d-7017-5f70-b459-3729056ca996",
+      "name": "HTTP API Update Case",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/workflow-runs' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const found = $('API Find Overdue Cases').all().filter(i => i.json.case_id); const upd = $('API Update Case').all(); const done = upd.filter(i => !i.json.error && Number(i.json.affectedRows) > 0).length; const processed = found.length; const failed = processed - done; const status = failed === 0 ? 'SUCCESS' : (done > 0 ? 'PARTIAL' : 'FAILED'); return JSON.stringify({ runId: 'wf01b-' + Date.now().toString(36), workflow: 'WF-01b', triggerType: 'CRON', processed, succeeded: done, failed, status, details: { actions: found.map(i => i.json.action + ':' + i.json.case_id) } }); })() }}"
+      },
+      "id": "e49990b5-46bd-5f1b-a46e-1f2bd4ecec53",
+      "name": "HTTP API Log Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        300
+      ],
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "3b0ca3d5-1bbc-4938-8af4-58c7a7a230d3",
+      "name": "API Find Overdue Cases",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "292d9068-a89b-4609-9a2f-4e5259a353a1",
+      "name": "API Update Case",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "e7c63165-d7a8-44ce-a6d2-4d5b7c2e8bb9",
+      "name": "API Log Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Every 15 Min": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Find Overdue Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Find Overdue Cases": {
+      "main": [
+        [
+          {
+            "node": "Switch Escalation Level",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch Escalation Level": {
+      "main": [
+        [
+          {
+            "node": "Telegram Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Escalate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Reminder": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Update Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Escalate": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Update Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Update Case": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Find Overdue Cases": {
+      "main": [
+        [
+          {
+            "node": "API Find Overdue Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Update Case": {
+      "main": [
+        [
+          {
+            "node": "API Update Case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Run": {
+      "main": [
+        [
+          {
+            "node": "API Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "versionId": "v5-gdB-01b",
+  "pinData": {},
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "hr-tech-n8n-tv3"
+  },
+  "tags": [
+    {
+      "name": "TV3-Onboarding"
+    },
+    {
+      "name": "Scheduled"
+    },
+    {
+      "name": "GD-B"
+    }
+  ]
+}

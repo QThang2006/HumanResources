@@ -1,0 +1,912 @@
+{
+  "name": "[TV3] WF-03: 30-Day Onboarding SLA Guardian & Graduation Companion (GĐ B)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 8 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000001",
+      "name": "Schedule 08:30 Mon",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/onboarding/probation-employees?forceUserId=' + encodeURIComponent(String($('SLA Test Context & Config').first().json.forceUserId ?? '')) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000002",
+      "name": "HTTP API Probation Employees",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000003",
+      "name": "Split In Batches",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/users/' + $json.id + '/onboarding-tasks' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000004",
+      "name": "HTTP API Employee Tasks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        300
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// WF-03 | Tính tiến độ & SLA cho từng nhân viên thử việc. KHÔNG dùng dữ liệu mặc định giả: thiếu dữ liệu -> DATA_MISSING (không gửi tin).\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\ntry {\n  const user = $('Split In Batches').first().json;\n  const ctx = $('SLA Test Context & Config').first().json;\n  let cfg = {};\n  try { cfg = JSON.parse($('API Load Config').first().json.cfg || '{}'); } catch (e) { cfg = {}; }\n  const ESCALATE_AFTER_DAYS = Number(cfg['wf03.escalate_after_days'] || 7);\n  const chatId = String(cfg['wf03.chat_id'] || '').trim();\n\n  if (!user || !user.id) return [{ json: { statusTier: 'DATA_MISSING', reason: 'NO_USER' } }];\n\n  const tasks = $('API Employee Tasks').all().map(i => i.json).filter(t => t.id);\n  const sentLog = $('API Get Sent Log').all().map(i => i.json).filter(r => r.notif_type);\n\n  const isDone = (t) => t.is_completed === 1 || t.is_completed === true || t.is_completed === '1';\n  const totalTasks = tasks.length;\n  if (totalTasks === 0 && !ctx.forceStatus) {\n    return [{ json: { statusTier: 'DATA_MISSING', reason: 'NO_TASKS', userId: user.id } }];\n  }\n  let completedTasks = tasks.filter(isDone).length;\n  let progressPercent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;\n  const daysInCompany = (ctx.mockDaysInCompany !== null && ctx.mockDaysInCompany !== undefined)\n    ? ctx.mockDaysInCompany : Math.max(0, parseInt(user.days_in_company, 10) || 0);\n\n  const overdue = tasks\n    .filter(t => !isDone(t) && daysInCompany > Number(t.due_day))\n    .map(t => ({ ...t, lateDays: daysInCompany - Number(t.due_day) }));\n  const maxLate = overdue.reduce((m, t) => Math.max(m, t.lateDays), 0);\n\n  let statusTier = 'ON_TRACK';\n  if (ctx.forceStatus) {\n    statusTier = ctx.forceStatus;\n    if (statusTier === 'GRADUATED_100') { progressPercent = 100; completedTasks = totalTasks; }\n  } else if (progressPercent === 100 && totalTasks > 0 && daysInCompany >= 28) {\n    statusTier = 'GRADUATED_100';\n  } else if (overdue.length > 0) {\n    statusTier = 'OVERDUE_BREACH';\n  }\n\n  // Chống gửi trùng: đã gửi tuần này (OVERDUE) hoặc đã từng gửi (GRADUATION)\n  const intendedTier = statusTier;\n  if (!ctx.ignoreSent) {\n    if (statusTier === 'OVERDUE_BREACH' && sentLog.some(r => r.notif_type === 'OVERDUE' && r.period_key === ctx.weekKey)) statusTier = 'ALREADY_SENT';\n    if (statusTier === 'GRADUATED_100' && sentLog.some(r => r.notif_type === 'GRADUATION')) statusTier = 'ALREADY_SENT';\n  }\n\n  const fullName = user.full_name || 'Nhân viên';\n  const jobTitle = user.job_title || 'Nhân viên mới';\n  const deptName = user.dept_name || 'Chưa phân phòng';\n  const mentorName = user.mentor_name || 'chưa phân công';\n  const escalate = maxLate >= ESCALATE_AFTER_DAYS;\n  const riskLevel = escalate ? 'CAO' : (overdue.length >= 3 ? 'TRUNG BÌNH' : 'THẤP');\n\n  const lineOf = (t) => '• [Hạn Day ' + t.due_day + ' · trễ ' + t.lateDays + ' ngày] ' + t.title + ' (' + (t.category || 'Khác') + ')';\n  const overdueListRaw = overdue.length ? overdue.map(lineOf).join('\\n') : '• (không có nhiệm vụ trễ hạn)';\n\n  const alertText = [\n    '⚠️ <b>CẢNH BÁO TIẾN ĐỘ ONBOARDING: TASK QUÁ HẠN SLA</b>', '',\n    '👤 <b>Nhân sự:</b> ' + esc(fullName) + ' (' + esc(jobTitle) + ' - ' + esc(deptName) + ')',\n    '⏳ <b>Thời gian tại công ty:</b> Ngày thứ ' + daysInCompany,\n    '📊 <b>Tiến độ:</b> ' + completedTasks + '/' + totalTasks + ' nhiệm vụ (' + progressPercent + '%)',\n    '🎯 <b>Mức rủi ro:</b> ' + riskLevel,\n    '🤝 <b>Mentor:</b> ' + esc(mentorName), '',\n    '🚨 <b>Nhiệm vụ đang trễ hạn:</b>', esc(overdueListRaw), '',\n    escalate ? '🔥 <b>Có nhiệm vụ trễ từ ' + ESCALATE_AFTER_DAYS + ' ngày trở lên - đề nghị Quản lý/HR cùng can thiệp.</b>'\n             : '👉 <i>Nhờ Mentor và nhân sự phối hợp hoàn thành sớm trong tuần.</i>'\n  ].join('\\n').substring(0, 4000);\n\n  const emailText = [\n    'Chào ' + fullName + ',', '',\n    'Hệ thống ghi nhận bạn đang có ' + overdue.length + ' nhiệm vụ thử việc đã quá hạn:', '',\n    overdueListRaw, '',\n    'Vui lòng truy cập Workspace tại ' + ctx.workspaceUrl + ' để hoàn thiện sớm.',\n    'Nếu gặp khó khăn, hãy liên hệ Mentor ' + mentorName + ' để được hỗ trợ.', '',\n    'Trân trọng,', 'Phòng Nhân sự & Vận hành'\n  ].join('\\n');\n\n  const email = user.email || '';\n  const mentorEmail = user.mentor_email || '';\n  return [{ json: {\n    userId: user.id, fullName, email, jobTitle, deptName, mentorName, mentorEmail,\n    emailTo: email || mentorEmail, emailCc: (email && mentorEmail) ? mentorEmail : '',\n    telegramChatId: chatId, daysInCompany, totalTasks, completedTasks, progressPercent,\n    overdueCount: overdue.length, maxLateDays: maxLate, statusTier, intendedTier, riskLevel,\n    alertText, emailText, runId: ctx.runId, weekKey: ctx.weekKey,\n    emailSubject: '[HR Onboarding] Đôn đốc hoàn thành nhiệm vụ thử việc: ' + fullName\n  } }];\n} catch (err) {\n  return [{ json: { statusTier: 'DATA_MISSING', reason: 'ENGINE_ERROR: ' + err.message } }];\n}"
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000005",
+      "name": "SLA & Progress Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "5ee73bdc-771c-5a06-9eee-2601aaae1fca",
+                    "leftValue": "={{ $json.statusTier }}",
+                    "rightValue": "OVERDUE_BREACH",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "OVERDUE"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b2f419be-ea18-55fb-971e-0c3e1651acbf",
+                    "leftValue": "={{ $json.statusTier }}",
+                    "rightValue": "GRADUATED_100",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "GRADUATED"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "SKIP (ON_TRACK / ALREADY_SENT / DATA_MISSING)"
+        }
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000006",
+      "name": "Switch Status Tier",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        2000,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.telegramChatId }}",
+        "text": "={{ $json.alertText }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000007",
+      "name": "Telegram Alert Overdue",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2260,
+        160
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "fromEmail": "noreply@company.com",
+        "toEmail": "={{ $('SLA & Progress Engine').first().json.emailTo }}",
+        "subject": "={{ $('SLA & Progress Engine').first().json.emailSubject }}",
+        "emailFormat": "text",
+        "text": "={{ $('SLA & Progress Engine').first().json.emailText }}",
+        "options": {},
+        "ccEmail": "={{ $('SLA & Progress Engine').first().json.emailCc }}"
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000008",
+      "name": "Email Overdue Notice",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2480,
+        160
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "Tg4vTrLPwQdSjMjS",
+          "name": "SMTP account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Bạn là Giám đốc Nhân sự & Văn hóa doanh nghiệp. Viết lời chúc mừng ngắn (3-4 câu), chân thành và truyền cảm hứng cho nhân sự vừa hoàn thành 100% nhiệm vụ Onboarding 30 ngày:\n- Tên: {{ $('SLA & Progress Engine').first().json.fullName }}\n- Vị trí: {{ $('SLA & Progress Engine').first().json.jobTitle }}\n- Phòng ban: {{ $('SLA & Progress Engine').first().json.deptName }}\n- Mentor đồng hành: {{ $('SLA & Progress Engine').first().json.mentorName }}\n\nGhi nhận nỗ lực vượt qua 30 ngày đầu tiên và chào đón chính thức vào đại gia đình công ty; có thể cảm ơn mentor.\nKhông hứa hẹn về hợp đồng, lương thưởng hay thăng tiến.\nChỉ trả về văn bản thuần (KHÔNG HTML, KHÔNG Markdown). Hệ thống sẽ tự định dạng."
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000009",
+      "name": "AI Graduation Letter Agent",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        2260,
+        440
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-flash-latest",
+        "options": {
+          "temperature": 0.5
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "id": "a1c30e03-b7a4-4f03-a003-000000000010",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        2260,
+        640
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "5sjnywIBZlOvIRb3",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// WF-03 | Dựng thông điệp chúc mừng hoàn thành Onboarding (Telegram HTML + email văn bản thuần)\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst e = $('SLA & Progress Engine').first().json;\nconst ai = String($input.first().json.text || '').trim();\nconst letter = ai || ('Chúc mừng ' + e.fullName + ' đã hoàn thành xuất sắc chương trình Onboarding 30 ngày và chính thức hòa nhập cùng đại gia đình công ty!');\n\nconst text = [\n  '🎉 <b>CHÚC MỪNG HOÀN THÀNH 100% ONBOARDING 30 NGÀY!</b>', '',\n  '🌟 Nhiệt liệt chúc mừng <b>' + esc(e.fullName) + '</b> (' + esc(e.deptName) + ') đã hoàn thành trọn vẹn lộ trình thử việc!', '',\n  '📜 <b>Lời chúc từ Ban Lãnh đạo:</b>',\n  '<i>' + esc(letter.slice(0, 1500)) + '</i>', '',\n  '🤝 <i>HR sẽ liên hệ để sắp xếp buổi đánh giá thử việc 3 bên (Nhân viên, Quản lý, HR) và trao đổi các bước tiếp theo.</i>'\n].join('\\n').substring(0, 4000);\n\nconst emailText = [\n  'Chào ' + e.fullName + ',', '',\n  'Chúc mừng bạn đã hoàn thành 100% lộ trình Onboarding 30 ngày!', '',\n  letter.slice(0, 1500), '',\n  'HR sẽ liên hệ để sắp xếp buổi đánh giá thử việc 3 bên (Nhân viên, Quản lý, HR) và trao đổi các bước tiếp theo.', '',\n  'Trân trọng,', 'Phòng Nhân sự & Vận hành'\n].join('\\n');\n\nreturn [{ json: {\n  telegramText: text, chatId: e.telegramChatId,\n  emailText, emailSubject: '[HR Onboarding] Chúc mừng hoàn thành Onboarding 30 ngày: ' + e.fullName,\n  emailTo: e.emailTo, emailCc: e.emailCc\n} }];"
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000011",
+      "name": "Build Graduation Card",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2480,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.telegramText }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000012",
+      "name": "Telegram Congratulate Graduation",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2700,
+        440
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "nEgzOjvRL1PL6URH",
+          "name": "Telegram account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "onboarding-sla-check",
+        "responseMode": "onReceived",
+        "options": {},
+        "authentication": "headerAuth"
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000013",
+      "name": "Test Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        500
+      ],
+      "webhookId": "onboarding-sla-check",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tv3-webhook-auth",
+          "name": "TV3 Webhook Secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// WF-03 | Ngữ cảnh chạy. Tham số test (forceUserId, forceStatus, mockDaysInCompany, ignoreSent) chỉ nhận khi gọi qua webhook đã xác thực.\nconst input = $input.first()?.json || {};\nconst isWebhook = input.headers !== undefined || input.body !== undefined;\nconst payload = isWebhook ? (input.body || {}) : {};\nconst runId = 'wf03-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);\nconst toInt = (v) => { const n = parseInt(v, 10); return Number.isNaN(n) ? null : n; };\nconst forceId = isWebhook && payload.forceUserId ? toInt(payload.forceUserId) : null;\nreturn [{ json: {\n  runId, trigger: isWebhook ? 'WEBHOOK' : 'CRON',\n  weekKey: $now.toFormat(\"kkkk-'W'WW\"),\n  workspaceUrl: 'http://localhost:5173/workspace',\n  forceUserId: (forceId && forceId > 0) ? forceId : null,\n  forceStatus: isWebhook ? (payload.forceStatus || null) : null,\n  mockDaysInCompany: isWebhook && payload.mockDaysInCompany ? toInt(payload.mockDaysInCompany) : null,\n  ignoreSent: isWebhook && payload.ignoreSent === true,\n  timestamp: new Date().toISOString()\n} }];"
+      },
+      "id": "a1c30e03-b7a4-4f03-a003-000000000014",
+      "name": "SLA Test Context & Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/config?prefixes=wf03.' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "6cfba847-a97c-51b4-afd8-0a37e6038bc4",
+      "name": "HTTP API Load Config",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/onboarding/sent-log?userId=' + $('Split In Batches').first().json.id + '&weekKey=' + encodeURIComponent(String($('SLA Test Context & Config').first().json.weekKey || '')) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "4751c583-fe9a-5b82-aacb-a0c289e9eda0",
+      "name": "HTTP API Get Sent Log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        300
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "fromEmail": "noreply@company.com",
+        "toEmail": "={{ $('Build Graduation Card').first().json.emailTo }}",
+        "subject": "={{ $('Build Graduation Card').first().json.emailSubject }}",
+        "emailFormat": "text",
+        "text": "={{ $('Build Graduation Card').first().json.emailText }}",
+        "options": {},
+        "ccEmail": "={{ $('Build Graduation Card').first().json.emailCc }}"
+      },
+      "id": "650d62c4-0bdb-56f4-a779-1422485e7417",
+      "name": "Email Graduation Letter",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2920,
+        440
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "Tg4vTrLPwQdSjMjS",
+          "name": "SMTP account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/notifications/log' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const e = $('SLA & Progress Engine').first().json; const grad = e.statusTier === 'GRADUATED_100'; const type = grad ? 'GRADUATION' : 'OVERDUE'; const period = grad ? 'ONCE' : e.weekKey; const res = (n) => { try { const j = $(n).first().json || {}; return j.error ? ['FAILED', String((j.error && j.error.message) || j.error).slice(0, 480)] : ['SENT', null]; } catch (x) { return ['FAILED', 'node không chạy']; } }; const tg = res(grad ? 'Telegram Congratulate Graduation' : 'Telegram Alert Overdue'); const em = res(grad ? 'Email Graduation Letter' : 'Email Overdue Notice'); return JSON.stringify({ items: [{ workflow: 'WF-03', notifType: type, userId: e.userId, periodKey: period, channel: 'TELEGRAM', status: tg[0], errorMessage: tg[1], runId: e.runId }, { workflow: 'WF-03', notifType: type, userId: e.userId, periodKey: period, channel: 'EMAIL', status: em[0], errorMessage: em[1], runId: e.runId }] }); })() }}"
+      },
+      "id": "4102e9a2-e208-5f13-9728-b80b2af3d5e4",
+      "name": "HTTP API Log Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3140,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// WF-03 | Tổng kết lượt chạy (chạy khi vòng lặp kết thúc). Số tin gửi thật nằm trong notification_log.\nconst ctx = $('SLA Test Context & Config').first().json;\nconst candidates = $('API Probation Employees').all().filter(i => i.json.id).length;\nreturn [{ json: {\n  workflow: 'WF-03 Onboarding SLA Guardian', runId: ctx.runId, trigger: ctx.trigger, weekKey: ctx.weekKey,\n  candidates, completedAt: new Date().toISOString(), status: 'BATCH_COMPLETED'\n} }];"
+      },
+      "id": "ce0a95b6-f34e-5d54-8042-99621323594e",
+      "name": "Code Run Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://hr_backend:3001/api') + '/onboarding/automation/v5/workflow-runs/from-notifications' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ runId: $json.runId, workflow: 'WF-03', triggerType: $json.trigger, candidates: $json.candidates, details: { week: $json.weekKey, candidates: $json.candidates } }) }}"
+      },
+      "id": "52dc3439-951d-529a-a92d-f2fc7e80e5f8",
+      "name": "HTTP API Log Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        600
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "4805c1ae-2b2d-4679-8b75-d0d53ea1a735",
+      "name": "API Probation Employees",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "d97c48d0-3862-43e2-b91e-77ff411b2118",
+      "name": "API Employee Tasks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "c03d261f-b9e1-4aea-9b93-3598a3e6f19a",
+      "name": "API Load Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "5cb2196f-8a65-4c87-a6b7-cd90b2e8813e",
+      "name": "API Get Sent Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "aa5c1f28-12be-4387-a83b-b2ecb786d1b4",
+      "name": "API Log Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3260,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "7a2e7c50-e862-4963-8b94-b2e877eb8e2f",
+      "name": "API Log Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        600
+      ],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const raw = item.json;\n  const payload = raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'data') ? raw.data : raw;\n  if (Array.isArray(payload)) {\n    for (const row of payload) out.push({ json: row && typeof row === \"object\" ? row : { value: row } });\n  } else if (payload && typeof payload === \"object\") {\n    out.push({ json: payload });\n  } else if (payload !== undefined && payload !== null) {\n    out.push({ json: { value: payload } });\n  }\n}\nreturn out;"
+      }
+    }
+  ],
+  "connections": {
+    "Schedule 08:30 Mon": {
+      "main": [
+        [
+          {
+            "node": "SLA Test Context & Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "SLA Test Context & Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SLA Test Context & Config": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Load Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Load Config": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Probation Employees",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Probation Employees": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split In Batches": {
+      "main": [
+        [
+          {
+            "node": "Code Run Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP API Employee Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Run Summary": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Employee Tasks": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Get Sent Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Get Sent Log": {
+      "main": [
+        [
+          {
+            "node": "SLA & Progress Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SLA & Progress Engine": {
+      "main": [
+        [
+          {
+            "node": "Switch Status Tier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch Status Tier": {
+      "main": [
+        [
+          {
+            "node": "Telegram Alert Overdue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Graduation Letter Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Alert Overdue": {
+      "main": [
+        [
+          {
+            "node": "Email Overdue Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Overdue Notice": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Log Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Graduation Letter Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Graduation Letter Agent": {
+      "main": [
+        [
+          {
+            "node": "Build Graduation Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Graduation Card": {
+      "main": [
+        [
+          {
+            "node": "Telegram Congratulate Graduation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Congratulate Graduation": {
+      "main": [
+        [
+          {
+            "node": "Email Graduation Letter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Graduation Letter": {
+      "main": [
+        [
+          {
+            "node": "HTTP API Log Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Log Notification": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Probation Employees": {
+      "main": [
+        [
+          {
+            "node": "API Probation Employees",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Employee Tasks": {
+      "main": [
+        [
+          {
+            "node": "API Employee Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Load Config": {
+      "main": [
+        [
+          {
+            "node": "API Load Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Get Sent Log": {
+      "main": [
+        [
+          {
+            "node": "API Get Sent Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Notification": {
+      "main": [
+        [
+          {
+            "node": "API Log Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP API Log Run": {
+      "main": [
+        [
+          {
+            "node": "API Log Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
+  "versionId": "v5-gdB-03",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "hr-tech-n8n-tv3"
+  },
+  "id": "wf-03-onboarding-sla",
+  "tags": [
+    {
+      "name": "TV3-Onboarding"
+    },
+    {
+      "name": "AI-Agent"
+    },
+    {
+      "name": "SLA-Tracking"
+    },
+    {
+      "name": "GD-B"
+    }
+  ],
+  "pinData": {}
+}

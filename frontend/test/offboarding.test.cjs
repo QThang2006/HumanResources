@@ -17,7 +17,8 @@ test('dates, Vietnam midnight, personal email and survey validation',()=>{
 });
 const employee={id:4,fullName:'Employee QA',email:'work@example.invalid',role:'EMPLOYEE',isActive:true,departmentName:'QA'};
 const record={approvedAt:'2026-11-07T01:00:00Z',updatedAt:'2026-11-07T01:05:00Z',id:1,employee,approvedBy:{id:1,fullName:'Admin QA'},lastWorkingDate:'2026-11-15',status:'PARTIAL',delivery:{itNotified:true,financeNotified:true,employeeNotified:true,telegramNotified:false},personalEmail:'personal@example.invalid',reason:'QA',assetNotes:'Laptop',exitSurveyUrl:null};
-const {OffboardingDetailsDrawer}=load('components/OffboardingDetailsDrawer.tsx',{'react-dom':{createPortal:node=>node},'./offboarding':helpers});
+const handover=load('components/OffboardingHandoverChecklist.tsx');
+const {OffboardingDetailsDrawer}=load('components/OffboardingDetailsDrawer.tsx',{'react-dom':{createPortal:node=>node},'./offboarding':helpers,'./OffboardingHandoverChecklist':handover});
 function render(role,overrides={}){
  const states=[[record],[employee],false,'','','ALL',false,'',{},false,false,'',[],false,1,null,null];let index=0;
  const api=new Proxy({}, {get(){return()=>{throw Error('No requests during render')}}});
@@ -129,7 +130,7 @@ test('both lifecycle confirmations identify account impact and preserve a safe w
  try{for(const action of ['cancel','finalize']){
   let index=0;
   const {OffboardingDetailsDrawer:ConfirmDrawer}=load('components/OffboardingDetailsDrawer.tsx',{
-   react:{...React,useState:initial=>React.useState(index++===0?action:initial)},'react-dom':{createPortal:node=>node},'./offboarding':helpers,
+   react:{...React,useState:initial=>React.useState(index++===0?action:initial)},'react-dom':{createPortal:node=>node},'./offboarding':helpers,'./OffboardingHandoverChecklist':handover,
   });
   const html=renderToStaticMarkup(React.createElement(ConfirmDrawer,{record:{...record,managesDepartments:[{id:1,name:'Operations QA'}]},busy:false,onClose(){}}));
   assert.match(html,/role="alertdialog"/);assert.match(html,/Quay lại/);

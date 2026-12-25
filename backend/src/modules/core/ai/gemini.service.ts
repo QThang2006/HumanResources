@@ -318,8 +318,13 @@ export class GeminiService {
 
   /**
    * Gọi Gemini AI với đầu ra dạng văn bản tự nhiên (Dùng cho Copilot RAG)
+   * Hỗ trợ `options.timeoutMs` để tránh treo request khi Gemini phản hồi chậm.
    */
-  async generateText(prompt: string, systemInstruction?: string): Promise<string> {
+  async generateText(
+    prompt: string,
+    systemInstruction?: string,
+    options?: { timeoutMs?: number },
+  ): Promise<string> {
     if (!this.genAI) {
       if (this.strictLive) {
         throw new Error(`[STRICT LIVE ERROR] Gemini AI chưa được khởi tạo. Vui lòng cấu hình GEMINI_API_KEY.`);
@@ -329,8 +334,15 @@ export class GeminiService {
 
     const candidateModels = this.getCandidateModels();
     let lastError: any = null;
+    const deadline =
+      options?.timeoutMs && options.timeoutMs > 0
+        ? Date.now() + options.timeoutMs
+        : null;
 
     for (const modelName of candidateModels) {
+      const remaining = deadline === null ? undefined : deadline - Date.now();
+      if (remaining !== undefined && remaining <= 0) break;
+
       try {
         const chatModel = this.genAI.getGenerativeModel({
           model: modelName,
@@ -340,7 +352,10 @@ export class GeminiService {
           systemInstruction: systemInstruction || undefined,
         });
 
-        const response = await chatModel.generateContent(prompt);
+        const response = await chatModel.generateContent(
+          prompt,
+          remaining === undefined ? undefined : { timeout: remaining },
+        );
         const replyText = response.response.text();
         if (replyText && replyText.trim().length > 0) {
           return replyText;

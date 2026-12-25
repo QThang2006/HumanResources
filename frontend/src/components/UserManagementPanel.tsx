@@ -4,8 +4,9 @@ import { usersApi } from '../api/users.api';
 import type { UserRole } from '../types';
 import { TrainingToast } from './TrainingToast';
 import { UserDetailsDrawer } from './UserDetailsDrawer';
+import { AdminResetPasswordModal } from './AdminResetPasswordModal';
 import { UsersListTable } from './UsersListTable';
-import { USER_ROLE_LABELS as ROLE_LABELS, userDepartmentName as getDeptName } from './user-management';
+import { USER_ROLE_LABELS as ROLE_LABELS, userDepartmentName as getDeptName, availableManagers, defaultManagerId } from './user-management';
 import type { ManagedUser as UserWithDept, UserDepartment as DepartmentOption, UserAccountUpdate } from './user-management';
 import './user-management.css';
 const ALL_ROLES: UserRole[] = ['SUPERADMIN', 'HR', 'MANAGER', 'EMPLOYEE'];
@@ -29,12 +30,14 @@ export const UserManagementPanel: React.FC<{ currentUserId: number }> = ({ curre
     phone: '',
     jobTitle: '',
     departmentId: '',
+    managerChoice: 'AUTO',
     role: 'EMPLOYEE' as UserRole,
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [selectedUser, setSelectedUser] = useState<UserWithDept | null>(null);
+  const [resetPasswordUser, setResetPasswordUser] = useState<UserWithDept | null>(null);
   const [detailError, setDetailError] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -80,11 +83,9 @@ export const UserManagementPanel: React.FC<{ currentUserId: number }> = ({ curre
     setDetailError('');
     try {
       const result = await usersApi.updateUser(target.id, data);
-      const department = departments.find(item => item.id === data.departmentId);
-      setUsers(prev => prev.map(item => item.id === target.id ? {
-        ...item, ...data, ...(department ? { department } : {}),
-      } : item));
       setSelectedUser(null);
+      // Read the canonical result, including automatic manager assignment and head removal.
+      await fetchUsers();
       showToast('success', result.message || `Đã cập nhật tài khoản ${target.fullName}.`);
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : 'Không thể cập nhật. Vui lòng thử lại.');
@@ -158,6 +159,7 @@ export const UserManagementPanel: React.FC<{ currentUserId: number }> = ({ curre
       phone: '',
       jobTitle: '',
       departmentId: '',
+      managerChoice: 'AUTO',
       role: 'EMPLOYEE',
     });
   };
@@ -206,6 +208,7 @@ export const UserManagementPanel: React.FC<{ currentUserId: number }> = ({ curre
         departmentId: newUserForm.departmentId
             ? Number(newUserForm.departmentId)
             : undefined,
+        ...(newUserForm.managerChoice === 'AUTO' ? {} : { managerId: newUserForm.managerChoice === 'NONE' ? null : Number(newUserForm.managerChoice) }),
         role: newUserForm.role,
       });
 
@@ -272,7 +275,12 @@ export const UserManagementPanel: React.FC<{ currentUserId: number }> = ({ curre
   return (
     <div className="tv4-ui tv4-users-management space-y-5">
       {toast && <TrainingToast key={toast.id} message={toast.message} success={toast.type === 'success'} error={toast.type === 'error'} onClose={dismissToast} />}
-      {selectedUser && <UserDetailsDrawer key={selectedUser.id} user={selectedUser} currentUserId={currentUserId} departments={departments} busy={updatingId !== null} error={detailError} onSave={handleSaveUser} onDelete={handleDeleteUser} onClose={() => { setSelectedUser(null); setDetailError(''); }} />}
+      {selectedUser && <UserDetailsDrawer key={selectedUser.id} user={selectedUser} currentUserId={currentUserId} departments={departments} users={users} busy={updatingId !== null} error={detailError} onSave={handleSaveUser} onDelete={handleDeleteUser} onResetPassword={() => { const target = selectedUser; setSelectedUser(null); setResetPasswordUser(target); }} onClose={() => { setSelectedUser(null); setDetailError(''); }} />}
+      <AdminResetPasswordModal
+        user={resetPasswordUser}
+        onClose={() => setResetPasswordUser(null)}
+        onSuccess={(message) => showToast('success', message)}
+      />
       {showCreateUserModal && (
           <div
               className="fixed inset-0 z-[70] flex items-center justify-center bg-black/25 px-4 py-6 backdrop-blur-[1px]"
@@ -421,6 +429,7 @@ export const UserManagementPanel: React.FC<{ currentUserId: number }> = ({ curre
                           setNewUserForm(prev => ({
                             ...prev,
                             departmentId: event.target.value,
+                            managerChoice: 'AUTO',
                           }))
                       }
                       className="mt-2 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm font-semibold text-slate-700 outline-none transition focus:border-primary-600 focus:ring-4 focus:ring-primary-600/10"
@@ -451,6 +460,20 @@ export const UserManagementPanel: React.FC<{ currentUserId: number }> = ({ curre
                       placeholder="Ví dụ: Kỹ sư phần mềm"
                       className="mt-2 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 outline-none transition focus:border-primary-600 focus:bg-white focus:ring-4 focus:ring-primary-600/10"
                   />
+                </label>
+
+                <label className="block sm:col-span-2">
+                  <span className="text-xs font-semibold text-slate-700">Quản lý trực tiếp</span>
+                  <select aria-label="Quản lý trực tiếp" value={newUserForm.managerChoice} onChange={event => setNewUserForm(prev => ({ ...prev, managerChoice: event.target.value }))}
+                    aria-describedby="new-user-manager-help"
+                    className="mt-2 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 outline-none focus:border-primary-600">
+                    <option value="AUTO">Tự động theo trưởng phòng</option>
+                    <option value="NONE">Không có quản lý trực tiếp</option>
+                    {availableManagers(users).map(person => <option key={person.id} value={person.id}>{person.fullName} · {ROLE_LABELS[person.role]}</option>)}
+                  </select>
+                  <span id="new-user-manager-help" className="tv4-user-help">{newUserForm.managerChoice === 'AUTO'
+                    ? `Trưởng phòng hiện tại: ${users.find(person => person.id === defaultManagerId(newUserForm.departmentId, departments, users))?.fullName || 'Chưa có người phụ trách đang hoạt động'}.`
+                    : 'Người phụ trách công việc và nhận nhắc đào tạo, đánh giá. Lựa chọn này không đổi trưởng phòng.'}</span>
                 </label>
 
                 <label className="block sm:col-span-2">

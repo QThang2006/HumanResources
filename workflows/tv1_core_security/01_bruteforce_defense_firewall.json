@@ -93,12 +93,21 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://host.docker.internal:3001/api/auth/block-ip",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://host.docker.internal:3001/api') + '/auth/block-ip' }}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ ip: $json.ip, durationMinutes: $json.banMinutes, incidentId: $json.incidentId, reason: 'Brute-force limit exceeded (' + $json.failedAttempts + ' attempts)', email: $json.email, failedAttempts: $json.failedAttempts }) }}",
         "options": {
           "timeout": 5000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
         }
       },
       "id": "b1a10001-c1a1-4a01-b001-000000000006",
@@ -238,25 +247,33 @@
     },
     {
       "parameters": {
-        "operation": "executeQuery",
-        "query": "=INSERT INTO audit_logs (action, actor_ip, target_email, details, created_at) VALUES ('BRUTE_FORCE_BLOCKED', '{{ $('7. Gemini AI Threat Classifier').first().json.ip }}', '{{ $('7. Gemini AI Threat Classifier').first().json.email }}', '{{ JSON.stringify({ incidentId: $('7. Gemini AI Threat Classifier').first().json.incidentId, failedAttempts: $('7. Gemini AI Threat Classifier').first().json.failedAttempts, banMinutes: $('7. Gemini AI Threat Classifier').first().json.banMinutes, riskTier: $('7. Gemini AI Threat Classifier').first().json.riskTier, threatScore: $('7. Gemini AI Threat Classifier').first().json.threatScore }) }}', NOW());",
-        "options": {}
+        "method": "POST",
+        "url": "={{ ($env.HR_BACKEND_URL || 'http://host.docker.internal:3001/api') + '/system-config/audit-logs' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-secret",
+              "value": "={{ $env.N8N_AUTOMATION_SECRET || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: 'BRUTE_FORCE_BLOCKED', actorIp: $('7. Gemini AI Threat Classifier').first().json.ip, targetEmail: $('7. Gemini AI Threat Classifier').first().json.email, details: { incidentId: $('7. Gemini AI Threat Classifier').first().json.incidentId, failedAttempts: $('7. Gemini AI Threat Classifier').first().json.failedAttempts, banMinutes: $('7. Gemini AI Threat Classifier').first().json.banMinutes, riskTier: $('7. Gemini AI Threat Classifier').first().json.riskTier, threatScore: $('7. Gemini AI Threat Classifier').first().json.threatScore } }) }}",
+        "options": {
+          "timeout": 10000
+        }
       },
       "id": "b1a10001-c1a1-4a01-b001-000000000011",
-      "name": "11. MySQL Security Audit Logger",
-      "type": "n8n-nodes-base.mySql",
-      "typeVersion": 2.4,
+      "name": "11. Log Security Audit (Backend API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         2420,
         200
       ],
-      "continueOnFail": true,
-      "credentials": {
-        "mySql": {
-          "id": "Dre86joWTJ8RKO9C",
-          "name": "MySQL root with rootpassword"
-        }
-      }
+      "continueOnFail": true
     },
     {
       "parameters": {
@@ -394,14 +411,14 @@
       "main": [
         [
           {
-            "node": "11. MySQL Security Audit Logger",
+            "node": "11. Log Security Audit (Backend API)",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "11. MySQL Security Audit Logger": {
+    "11. Log Security Audit (Backend API)": {
       "main": [
         [
           {

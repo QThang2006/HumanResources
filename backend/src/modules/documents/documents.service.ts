@@ -7,10 +7,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Document, DocumentStatus } from '../../entities/document.entity';
+import { Document, DocumentStatus, DocumentVisibility } from '../../entities/document.entity';
+import { UserRole } from '../../entities/user.entity';
+import { canReadDocument, readableDocumentVisibilities } from './document-access';
+import { extractKnowledgePdf } from './knowledge-pdf';
 import { DocumentChunk } from '../../entities/document-chunk.entity';
 import { VectorService } from '../core/ai/vector.service';
 import { GeminiService } from '../core/ai/gemini.service';
@@ -43,8 +46,9 @@ export class DocumentsService {
         private readonly geminiService: GeminiService,
     ) { }
 
-    async findAll() {
+    async findAll(role: UserRole) {
         const documents = await this.documentRepository.find({
+            where: { visibility: In(readableDocumentVisibilities(role)) },
             relations: {
                 uploader: true,
                 chunks: true,
@@ -54,12 +58,15 @@ export class DocumentsService {
             },
         });
 
-        return documents.map((document) => ({
+        return documents.filter(document => canReadDocument(document, role)).map((document) => ({
             id: document.id,
             title: document.title,
             fileUrl: document.fileUrl,
             fileType: document.fileType,
             status: document.status,
+            visibility: document.visibility ?? DocumentVisibility.ALL_EMPLOYEES,
+            processingError: document.processingError ?? null,
+            extractionMethod: document.extractionMethod ?? null,
             uploadedBy: document.uploadedBy,
             uploader: document.uploader
                 ? {
@@ -72,7 +79,11 @@ export class DocumentsService {
             createdAt: document.createdAt,
         }));
     }
-    async uploadPdf(file: Express.Multer.File, uploadedBy: number) {
+    async uploadPdf(file: Express.Multer.File, uploadedBy: number, visibilityInput: unknown = DocumentVisibility.ALL_EMPLOYEES) {
+        if (!Object.values(DocumentVisibility).includes(visibilityInput as DocumentVisibility)) {
+            await this.removeStoredFile(file.path);
+            throw new BadRequestException('Quyền xem tài liệu không hợp lệ.');
+        }
         const decodedName = Buffer.from(
             file.originalname,
             'latin1',
@@ -87,15 +98,19 @@ export class DocumentsService {
             fileUrl: file.path.replace(/\\/g, '/'),
             fileType: file.mimetype,
             status: DocumentStatus.PROCESSING,
+            visibility: visibilityInput as DocumentVisibility,
+            processingError: null,
+            extractionMethod: null,
         });
 
         const savedDocument = await this.documentRepository.save(document);
 
         try {
             const buffer = fs.readFileSync(file.path);
-            const parsed = await pdfParse(buffer);
-
-            const chunks = this.vectorService.chunkText(parsed.text);
+            const extracted = await extractKnowledgePdf(buffer, pdfParse, this.geminiService);
+            const chunks = this.vectorService.chunkText(extracted.text).filter(content => content.trim());
+            if (!chunks.length) throw new BadRequestException('PDF chưa có nội dung đọc được để lập chỉ mục. Vui lòng tải bản PDF có thể chọn chữ.');
+            savedDocument.extractionMethod = extracted.method;
 
             for (let index = 0; index < chunks.length; index++) {
                 const content = chunks[index];
@@ -125,9 +140,15 @@ export class DocumentsService {
             };
         } catch (error) {
             savedDocument.status = DocumentStatus.FAILED;
+            savedDocument.processingError = error instanceof BadRequestException
+                ? error.message.slice(0, 500)
+                : 'Không thể lập chỉ mục tài liệu. Vui lòng thử lại.';
             await this.documentRepository.save(savedDocument);
-
-            throw error;
+            // A failed upload must not leave searchable partial content.
+            try { await this.chunkRepository.delete({ documentId: savedDocument.id }); }
+            catch { this.logger.warn('Chưa dọn được nội dung của tài liệu xử lý thất bại.'); }
+            if (error instanceof BadRequestException) throw error;
+            throw new BadGatewayException(savedDocument.processingError);
         }
     }
 
@@ -181,11 +202,13 @@ export class DocumentsService {
     async searchKnowledgeBase(
         query: string,
         topK: number = 3,
+        role?: UserRole,
     ) {
         const queryEmbedding =
             await this.vectorService.generateEmbedding(query);
 
         const chunks = await this.chunkRepository.find({
+            where: { document: { status: DocumentStatus.READY, visibility: In(readableDocumentVisibilities(role)) } },
             relations: {
                 document: true,
             },
@@ -194,7 +217,7 @@ export class DocumentsService {
         const readyChunks = chunks.filter(
             (chunk) =>
                 chunk.document &&
-                chunk.document.status === DocumentStatus.READY,
+                chunk.document.status === DocumentStatus.READY && canReadDocument(chunk.document, role),
         );
 
         const results = this.vectorService.findSimilar(
@@ -239,6 +262,7 @@ export class DocumentsService {
         query: string,
         topK: number,
         authorization: string,
+        role?: UserRole,
     ) {
         // 1. Ưu tiên xử lý trực tiếp qua Backend AI Core (nhanh hơn và không phụ thuộc n8n)
         if (
@@ -249,7 +273,7 @@ export class DocumentsService {
         ) {
             try {
                 this.logger.log(`[RAG AI Core] Tìm kiếm tri thức trực tiếp qua Backend cho câu hỏi: "${query.slice(0, 50)}..."`);
-                const results = await this.searchKnowledgeBase(query, topK);
+                const results = await this.searchKnowledgeBase(query, topK, role);
                 const grounded = await this.generateGroundedAnswer(query, results);
 
                 return {
@@ -261,9 +285,15 @@ export class DocumentsService {
                     requiresHrIntervention: Boolean(grounded.requiresHrIntervention),
                     aiGenerated: Boolean(grounded.aiGenerated),
                 };
-            } catch (err: any) {
-                this.logger.warn(`Tìm kiếm qua AI Core gặp lỗi: ${err?.message}, thử gọi webhook n8n...`);
+            } catch {
+                this.logger.warn('Tìm kiếm Kho tri thức chưa hoàn tất.');
             }
+        }
+
+        // Authenticated application requests must never bypass the local access
+        // check by falling back to a workflow when retrieval/DB is unavailable.
+        if (role !== undefined) {
+            throw new BadGatewayException('Dịch vụ tra cứu chưa sẵn sàng. Vui lòng thử lại sau.');
         }
 
         // 2. Gọi qua n8n webhook (khi chạy môi trường mock test hoặc khi workflow n8n được bật)
@@ -352,6 +382,25 @@ export class DocumentsService {
                 'Không thể kết nối tới workflow Kho tri thức. Hãy kiểm tra n8n đang chạy và workflow đã được bật.',
             );
         }
+    }
+
+    async answerForRole(query: string, contexts: RagContextInput[], role: UserRole) {
+        const ids = (Array.isArray(contexts) ? contexts : []).slice(0, 5)
+            .map(item => Number(item?.chunkId)).filter(id => Number.isSafeInteger(id) && id > 0);
+        if (!ids.length) return this.generateGroundedAnswer(query, []);
+        const chunks = await this.chunkRepository.find({
+            where: { id: In(ids), document: { status: DocumentStatus.READY, visibility: In(readableDocumentVisibilities(role)) } },
+            relations: { document: true },
+        });
+        // Use stored text/title, never client-supplied content or visibility.
+        const canonical = ids.flatMap(id => {
+            const chunk = chunks.find(item => item.id === id);
+            if (!chunk?.document || chunk.document.status !== DocumentStatus.READY || !canReadDocument(chunk.document, role)) return [];
+            return [{ chunkId: chunk.id, documentId: chunk.documentId, documentTitle: chunk.document.title,
+                chunkIndex: chunk.chunkIndex, content: chunk.content,
+                similarity: Math.max(0, Math.min(1, Number(contexts.find(item => Number(item.chunkId) === id)?.similarity) || 0)) }];
+        });
+        return this.generateGroundedAnswer(query, canonical);
     }
 
     async generateGroundedAnswer(

@@ -43,6 +43,33 @@ export class PerformanceReviewService {
     @Optional() private readonly calendarService?: ReviewCalendarService,
   ) {}
 
+  async getMyReviews(userId: number) {
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      throw new ForbiddenException('Không xác định được nhân viên đăng nhập.');
+    }
+    const reviews = await this.reviewRepository.find({
+      where: { userId },
+      relations: { reviewer: true },
+      select: {
+        id: true, reviewPeriod: true, kpiScore: true, ratingRank: true,
+        managerComment: true, createdAt: true,
+        reviewer: { id: true, fullName: true },
+      },
+      order: { reviewPeriod: 'DESC', createdAt: 'DESC', id: 'DESC' },
+    });
+    return reviews.map(review => ({
+      id: review.id,
+      reviewPeriod: review.reviewPeriod,
+      kpiScore: Number(review.kpiScore),
+      ratingRank: review.ratingRank,
+      managerComment: review.managerComment || null,
+      createdAt: review.createdAt,
+      reviewer: review.reviewer
+        ? { id: review.reviewer.id, fullName: review.reviewer.fullName }
+        : null,
+    }));
+  }
+
   async getPendingReviewReminders(
     asOfInput?: string,
     phaseOverride?: ReviewReminderPhase,

@@ -20,10 +20,11 @@ import { KnowledgeBasePanel } from '../components/KnowledgeBasePanel';
 import { TrainingPanel } from '../components/TrainingPanel';
 import { useAuth } from '../context/AuthContext';
 import { UserManagementPanel } from '../components/UserManagementPanel';
+import { AuditLogsPanel } from '../components/AuditLogsPanel';
 import '../styles/tv4-ui.css';
 import './tv4-workspace.css';
 
-type AdminTab = 'rbac' | 'api' | 'rag' | 'courses';
+type AdminTab = 'rbac' | 'api' | 'rag' | 'courses' | 'audit';
 
 const NAV_ITEMS: Array<{
   id: AdminTab;
@@ -34,6 +35,7 @@ const NAV_ITEMS: Array<{
   { id: 'api', label: 'Tích hợp', icon: Workflow },
   { id: 'rag', label: 'Kho tri thức', icon: Database },
   { id: 'courses', label: 'Đào tạo & Phát triển', icon: GraduationCap },
+  { id: 'audit', label: 'Nhật ký hệ thống', icon: ShieldAlert },
 ];
 
 const ConnectionStatus: React.FC<{
@@ -589,6 +591,7 @@ export const AdminSettingsPage: React.FC = () => {
 
             {activeTab === 'rag' && <KnowledgeBasePanel presentation="admin" />}
             {activeTab === 'courses' && <TrainingPanel presentation="admin" />}
+            {activeTab === 'audit' && <AuditLogsPanel />}
           </main>
         </div>
       </div>

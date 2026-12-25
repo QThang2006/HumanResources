@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowLeft, Loader2, Lock, ShieldCheck, Trash2, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, KeyRound, Loader2, Lock, ShieldCheck, Trash2, X } from 'lucide-react';
 import { Badge } from './common';
 import { USER_ROLE_BADGES, USER_ROLE_HELP, USER_ROLE_LABELS, userDepartmentName, userInitials, availableManagers, defaultManagerId, managerDraftPatch } from './user-management';
 import type { ManagedUser, UserAccountUpdate, UserDepartment } from './user-management';
@@ -16,9 +16,10 @@ interface Props {
   onClose: () => void;
   onSave: (data: UserAccountUpdate) => void;
   onDelete: () => void;
+  onResetPassword?: () => void;
 }
 
-export function UserDetailsDrawer({ user, currentUserId, departments, users = [], busy, error, onClose, onSave, onDelete }: Props) {
+export function UserDetailsDrawer({ user, currentUserId, departments, users = [], busy, error, onClose, onSave, onDelete, onResetPassword }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
   const [departmentId, setDepartmentId] = useState(String(user.department?.id ?? user.departmentId ?? ''));
@@ -120,6 +121,23 @@ export function UserDetailsDrawer({ user, currentUserId, departments, users = []
               <p id="user-role-help" className="tv4-user-note"><ShieldCheck size={18} aria-hidden="true" />{USER_ROLE_HELP[role]}</p>
               <label>Trạng thái tài khoản<select disabled={readOnly || busy} value={isActive ? 'ACTIVE' : 'INACTIVE'} onChange={event => setIsActive(event.target.value === 'ACTIVE')}><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Vô hiệu hóa</option></select></label>
               <p className="tv4-user-help">Vô hiệu hóa sẽ chặn đăng nhập và các yêu cầu truy cập tiếp theo, giữ nguyên hồ sơ và lịch sử. Kích hoạt lại cho phép tài khoản truy cập trở lại.</p>
+              {onResetPassword && (
+                <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900">Đặt lại mật khẩu đăng nhập</p>
+                    <p className="text-[11px] text-slate-500">Cấp mật khẩu tạm thời mới hoặc gửi liên kết đặt lại (15 phút).</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+                    disabled={busy}
+                    onClick={onResetPassword}
+                  >
+                    <KeyRound size={14} aria-hidden="true" />
+                    Đặt lại MK
+                  </button>
+                </div>
+              )}
               {!readOnly && <details className="tv4-user-danger-zone"><summary>Thao tác nâng cao</summary><p>Chỉ xóa tài khoản tạo nhầm, đã vô hiệu hóa và không có dữ liệu liên quan. Tài khoản có lịch sử sử dụng nên được giữ ở trạng thái vô hiệu hóa.</p><button type="button" className="tv4-user-button is-danger" disabled={busy || user.isActive !== false || dirty} onClick={() => { setValidationError(''); setStep('delete'); }}><Trash2 size={16} aria-hidden="true" />Xóa vĩnh viễn</button>{(user.isActive !== false || dirty) && <p>Hãy lưu trạng thái vô hiệu hóa trước khi xóa.</p>}</details>}
             </div>}
           </div>

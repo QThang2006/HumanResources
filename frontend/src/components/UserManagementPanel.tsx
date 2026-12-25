@@ -4,6 +4,7 @@ import { usersApi } from '../api/users.api';
 import type { UserRole } from '../types';
 import { TrainingToast } from './TrainingToast';
 import { UserDetailsDrawer } from './UserDetailsDrawer';
+import { AdminResetPasswordModal } from './AdminResetPasswordModal';
 import { UsersListTable } from './UsersListTable';
 import { USER_ROLE_LABELS as ROLE_LABELS, userDepartmentName as getDeptName, availableManagers, defaultManagerId } from './user-management';
 import type { ManagedUser as UserWithDept, UserDepartment as DepartmentOption, UserAccountUpdate } from './user-management';
@@ -36,6 +37,7 @@ export const UserManagementPanel: React.FC<{ currentUserId: number }> = ({ curre
   const [error, setError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [selectedUser, setSelectedUser] = useState<UserWithDept | null>(null);
+  const [resetPasswordUser, setResetPasswordUser] = useState<UserWithDept | null>(null);
   const [detailError, setDetailError] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -273,7 +275,12 @@ export const UserManagementPanel: React.FC<{ currentUserId: number }> = ({ curre
   return (
     <div className="tv4-ui tv4-users-management space-y-5">
       {toast && <TrainingToast key={toast.id} message={toast.message} success={toast.type === 'success'} error={toast.type === 'error'} onClose={dismissToast} />}
-      {selectedUser && <UserDetailsDrawer key={selectedUser.id} user={selectedUser} currentUserId={currentUserId} departments={departments} users={users} busy={updatingId !== null} error={detailError} onSave={handleSaveUser} onDelete={handleDeleteUser} onClose={() => { setSelectedUser(null); setDetailError(''); }} />}
+      {selectedUser && <UserDetailsDrawer key={selectedUser.id} user={selectedUser} currentUserId={currentUserId} departments={departments} users={users} busy={updatingId !== null} error={detailError} onSave={handleSaveUser} onDelete={handleDeleteUser} onResetPassword={() => { const target = selectedUser; setSelectedUser(null); setResetPasswordUser(target); }} onClose={() => { setSelectedUser(null); setDetailError(''); }} />}
+      <AdminResetPasswordModal
+        user={resetPasswordUser}
+        onClose={() => setResetPasswordUser(null)}
+        onSuccess={(message) => showToast('success', message)}
+      />
       {showCreateUserModal && (
           <div
               className="fixed inset-0 z-[70] flex items-center justify-center bg-black/25 px-4 py-6 backdrop-blur-[1px]"

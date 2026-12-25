@@ -24,6 +24,7 @@ import {
   EmployeeMood,
   AuditLog,
   Offer,
+  PasswordResetToken,
   Notification,
 } from './entities';
 import { AiModule } from './modules/core/ai/ai.module';
@@ -84,6 +85,7 @@ import { PerformanceReviewSchedule } from './modules/training/performance-review
           EmployeeMood,
           AuditLog,
           Offer,
+          PasswordResetToken,
           Notification,
         ],
         synchronize: true, // Tự động đồng bộ cấu trúc các bảng khi khởi động (Môi trường Dev)

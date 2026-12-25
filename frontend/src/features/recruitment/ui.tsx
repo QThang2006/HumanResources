@@ -89,24 +89,34 @@ export function Pagination({
   total,
   pageSize,
   change,
+  compact = false,
 }: {
   page: number;
   total: number;
   pageSize: number;
   change: (page: number) => void;
+  compact?: boolean;
 }) {
   return (
     <nav
       aria-label="Phân trang"
-      className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-slate-600"
+      className={
+        compact
+          ? 'flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-600'
+          : 'flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-slate-600'
+      }
     >
       <span>
         {total} kết quả · Trang {page}/{Math.max(1, Math.ceil(total / pageSize))}
       </span>
-      <div className="flex gap-2">
+      <div className="flex gap-1.5">
         <button
           type="button"
-          className={secondaryClass}
+          className={
+            compact
+              ? 'inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50'
+              : secondaryClass
+          }
           disabled={page <= 1}
           onClick={() => change(page - 1)}
         >
@@ -114,7 +124,11 @@ export function Pagination({
         </button>
         <button
           type="button"
-          className={secondaryClass}
+          className={
+            compact
+              ? 'inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50'
+              : secondaryClass
+          }
           disabled={page * pageSize >= total}
           onClick={() => change(page + 1)}
         >

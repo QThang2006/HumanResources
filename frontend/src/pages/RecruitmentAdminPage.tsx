@@ -1,8 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  PanelLeftClose,
+  PanelLeftOpen,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { authApi } from '../api/auth.api';
 import { recruitmentApi as api } from '../features/recruitment/api';
-import type { CandidatePage, Capabilities, Job, Page } from '../features/recruitment/types';
+import type { CandidatePage, Capabilities, Job, Lookup, Page } from '../features/recruitment/types';
 import { statusLabels } from '../features/recruitment/types';
 import {
   Alert,
@@ -21,6 +29,12 @@ import {
   formatHiringProgress,
   isJobDeadlineExpired,
 } from '../features/recruitment/job-deadline';
+import {
+  applyJobFiltersAndSort,
+  mergeUniqueLocations,
+  type JobProgressFilter,
+  type JobSortOption,
+} from '../features/recruitment/job-filters';
 
 function RecruitmentLogin() {
   const { setAuthSession } = useAuth();
@@ -83,10 +97,18 @@ function RecruitmentBoard() {
   const { user } = useAuth();
   const operator = user?.role === 'HR' || user?.role === 'SUPERADMIN';
   const [jobs, setJobs] = useState<Page<Job>>({ items: [], total: 0, page: 1, pageSize: 10 });
-  const [selected, setSelected] = useState<Job | null>(null);
+  const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [jobQuery, setJobQuery] = useState('');
   const [jobPage, setJobPage] = useState(1);
   const [jobStatus, setJobStatus] = useState('');
+  const [jobDepartmentId, setJobDepartmentId] = useState('');
+  const [jobLocation, setJobLocation] = useState('');
+  const [jobProgressFilter, setJobProgressFilter] = useState<JobProgressFilter>('ALL');
+  const [jobSort, setJobSort] = useState<JobSortOption>('NEWEST');
+  const [departments, setDepartments] = useState<Lookup[]>([]);
+  const [locations, setLocations] = useState<string[]>([]);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(true);
   const [jobLoading, setJobLoading] = useState(true);
   const [jobError, setJobError] = useState('');
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
@@ -126,6 +148,31 @@ function RecruitmentBoard() {
     };
   }, []);
   useEffect(() => {
+    let active = true;
+    api
+      .filters()
+      .then((value) => {
+        if (!active) return;
+        setLocations(value.locations || []);
+        if (!operator) setDepartments(value.departments || []);
+      })
+      .catch(() => {});
+    if (operator) {
+      api
+        .departments()
+        .then((value) => {
+          if (active) setDepartments(value.map((d) => ({ id: d.id, name: d.name })));
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [operator, revision]);
+  const usesClientRefinement = jobProgressFilter !== 'ALL' || jobSort !== 'NEWEST';
+  const fetchJobPage = usesClientRefinement ? 1 : jobPage;
+  const fetchJobPageSize = usesClientRefinement ? 100 : 10;
+  useEffect(() => {
     const controller = new AbortController();
     setJobLoading(true);
     setJobError('');
@@ -135,24 +182,31 @@ function RecruitmentBoard() {
           .jobs(
             {
               q: jobQuery || undefined,
-              page: jobPage,
-              pageSize: 10,
+              page: fetchJobPage,
+              pageSize: fetchJobPageSize,
               status: jobStatus || undefined,
+              departmentId: jobDepartmentId ? Number(jobDepartmentId) : undefined,
+              location: jobLocation || undefined,
             },
             true,
             controller.signal,
           )
           .then((value) => {
             if (controller.signal.aborted) return;
-            const lastPage = Math.max(1, Math.ceil(value.total / 10));
-            if (jobPage > lastPage) {
-              setJobPage(lastPage);
-              return;
+            if (!usesClientRefinement) {
+              const lastPage = Math.max(1, Math.ceil(value.total / 10));
+              if (fetchJobPage > lastPage) {
+                setJobPage(lastPage);
+                return;
+              }
             }
             setJobs(value);
-            setSelected(
-              (current) => value.items.find((j) => j.id === current?.id) || value.items[0] || null,
-            );
+            if (!usesClientRefinement) {
+              setSelectedJob(
+                (current) =>
+                  value.items.find((j) => j.id === current?.id) || value.items[0] || null,
+              );
+            }
           })
           .catch((e) => {
             if (!controller.signal.aborted) setJobError(errorText(e));
@@ -166,7 +220,56 @@ function RecruitmentBoard() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [jobQuery, jobPage, jobStatus, revision]);
+  }, [
+    jobQuery,
+    fetchJobPage,
+    fetchJobPageSize,
+    usesClientRefinement,
+    jobStatus,
+    jobDepartmentId,
+    jobLocation,
+    revision,
+  ]);
+  const refinedJobs = useMemo(
+    () =>
+      usesClientRefinement
+        ? applyJobFiltersAndSort(jobs.items, jobProgressFilter, jobSort)
+        : jobs.items,
+    [usesClientRefinement, jobs.items, jobProgressFilter, jobSort],
+  );
+  const displayJobTotal = usesClientRefinement ? refinedJobs.length : jobs.total;
+  const safeJobPage = usesClientRefinement
+    ? Math.min(jobPage, Math.max(1, Math.ceil(refinedJobs.length / 10)))
+    : jobPage;
+  const displayJobs = useMemo(
+    () =>
+      usesClientRefinement
+        ? refinedJobs.slice((safeJobPage - 1) * 10, safeJobPage * 10)
+        : jobs.items,
+    [usesClientRefinement, refinedJobs, safeJobPage, jobs.items],
+  );
+  const selected = usesClientRefinement
+    ? displayJobs.find((j) => j.id === selectedJob?.id) || displayJobs[0] || null
+    : selectedJob;
+  const availableLocations = useMemo(
+    () => mergeUniqueLocations(locations, jobs.items),
+    [locations, jobs.items],
+  );
+  const advancedFilterCount =
+    (jobDepartmentId ? 1 : 0) +
+    (jobLocation ? 1 : 0) +
+    (jobProgressFilter !== 'ALL' ? 1 : 0) +
+    (jobSort !== 'NEWEST' ? 1 : 0);
+  const hasAnyJobFilter = Boolean(jobQuery || jobStatus || advancedFilterCount > 0);
+  function resetJobFilters() {
+    setJobQuery('');
+    setJobStatus('');
+    setJobDepartmentId('');
+    setJobLocation('');
+    setJobProgressFilter('ALL');
+    setJobSort('NEWEST');
+    setJobPage(1);
+  }
   const jobId = selected?.id;
   useEffect(() => {
     if (!jobId || section !== 'board') return;
@@ -228,7 +331,7 @@ function RecruitmentBoard() {
     };
   }, [jobId, q, minScore, rejected, page, revision]);
   function choose(job: Job) {
-    setSelected(job);
+    setSelectedJob(job);
     setPage(1);
     setQ('');
     setMinScore('');
@@ -272,7 +375,7 @@ function RecruitmentBoard() {
     setBusy(true);
     setError('');
     try {
-      setSelected(await api.jobStatus(selected));
+      setSelectedJob(await api.jobStatus(selected));
       setRevision((v) => v + 1);
     } catch (e) {
       setError(errorText(e));
@@ -349,108 +452,333 @@ function RecruitmentBoard() {
           }}
         />
       ) : (
-        <div className="grid items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
-          <aside className="flex min-h-0 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:h-[65vh] lg:overflow-hidden">
-            <h2 className="text-lg font-semibold text-slate-900">Vị trí tuyển dụng</h2>
-            <input
-              aria-label="Tìm vị trí tuyển dụng"
-              placeholder="Tìm vị trí..."
-              maxLength={150}
-              className={inputClass}
-              value={jobQuery}
-              onChange={(e) => {
-                setJobQuery(e.target.value);
-                setJobPage(1);
-              }}
-            />
-            <select
-              aria-label="Trạng thái tin tuyển dụng"
-              className={inputClass}
-              value={jobStatus}
-              onChange={(e) => {
-                setJobStatus(e.target.value);
-                setJobPage(1);
-              }}
-            >
-              <option value="">Tất cả trạng thái</option>
-              <option value="OPEN">Đang mở</option>
-              <option value="CLOSED">Đã đóng</option>
-            </select>
-            {jobError && (
-              <Alert>
-                {jobError}
-                <button className={secondaryClass} onClick={() => setRevision((v) => v + 1)}>
-                  Thử lại
+        <div
+          className={
+            'grid items-start gap-6 ' +
+            (sidebarCollapsed
+              ? 'grid-cols-1'
+              : 'lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)]')
+          }
+        >
+          {!sidebarCollapsed && (
+            <aside className="flex min-h-0 flex-col gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm lg:sticky lg:top-20 lg:h-[calc(100vh-120px)] lg:min-h-[580px] lg:overflow-hidden">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-semibold text-slate-900">Vị trí tuyển dụng</h2>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
+                    {displayJobTotal}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSidebarCollapsed(true)}
+                  aria-label="Thu gọn danh sách vị trí"
+                  title="Thu gọn danh sách để mở rộng bảng ứng viên"
+                  className="hidden items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 lg:inline-flex"
+                >
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                  Thu gọn
                 </button>
-              </Alert>
-            )}
-            <div
-              role="region"
-              aria-label="Danh sách vị trí tuyển dụng"
-              tabIndex={0}
-              className="min-h-0 space-y-3 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 lg:flex-1 lg:overflow-y-auto lg:pr-1"
-            >
-              {jobLoading ? (
-                <p role="status" className="text-sm">
-                  Đang tải vị trí...
-                </p>
-              ) : jobs.items.length ? (
-                jobs.items.map((job) => {
-                  const hiredCount = job.hiredCount ?? 0;
-                  const headcount = Math.max(1, job.headcount ?? 1);
-                  const reachedQuota = hiredCount >= headcount;
-                  const expired = job.status === 'OPEN' && isJobDeadlineExpired(job.deadline);
-                  const deadlineLabel = formatDeadlineDate(job.deadline);
+              </div>
+
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  aria-label="Tìm vị trí tuyển dụng"
+                  placeholder="Tìm vị trí tuyển dụng..."
+                  maxLength={150}
+                  className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-8 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                  value={jobQuery}
+                  onChange={(e) => {
+                    setJobQuery(e.target.value);
+                    setJobPage(1);
+                  }}
+                />
+                {jobQuery && (
+                  <button
+                    type="button"
+                    aria-label="Xóa từ khóa tìm kiếm"
+                    onClick={() => {
+                      setJobQuery('');
+                      setJobPage(1);
+                    }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Trạng thái tin tuyển dụng"
+                className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5"
+              >
+                {[
+                  { value: '', label: 'Tất cả' },
+                  { value: 'OPEN', label: 'Đang mở' },
+                  { value: 'CLOSED', label: 'Đã đóng' },
+                ].map((option) => {
+                  const active = jobStatus === option.value;
                   return (
                     <button
-                      key={job.id}
-                      onClick={() => choose(job)}
-                      aria-pressed={selected?.id === job.id}
+                      key={option.value || 'ALL'}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setJobStatus(option.value);
+                        setJobPage(1);
+                      }}
                       className={
-                        'block w-full rounded-lg border p-3 text-left transition-colors ' +
-                        (selected?.id === job.id
-                          ? 'border-blue-400 bg-blue-50 shadow-sm'
-                          : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50')
+                        'rounded-md px-2 py-1.5 text-xs font-semibold transition-colors ' +
+                        (active
+                          ? 'bg-white text-blue-700 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900')
                       }
                     >
-                      <span className="block font-semibold text-slate-900">{job.title}</span>
-                      <span className="mt-1 block text-xs text-slate-500">
-                        {job.departmentName} · {job.status === 'OPEN' ? 'Đang mở' : 'Đã đóng'} ·{' '}
-                        {job.applicationCount} hồ sơ
-                      </span>
-                      <span className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
-                        <span
-                          className={
-                            'rounded-md border px-2 py-0.5 ' +
-                            (reachedQuota
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                              : 'border-blue-200 bg-blue-50 text-blue-700')
-                          }
-                        >
-                          {formatHiringProgress(hiredCount, headcount)}
-                        </span>
-                        {expired ? (
-                          <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-700">
-                            Quá hạn nộp
-                          </span>
-                        ) : (
-                          deadlineLabel && (
-                            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-600">
-                              Hạn: {deadlineLabel}
-                            </span>
-                          )
-                        )}
-                      </span>
+                      {option.label}
                     </button>
                   );
-                })
-              ) : (
-                <p className="text-sm text-slate-500">Chưa có vị trí phù hợp.</p>
+                })}
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  aria-expanded={showAdvancedFilters}
+                  onClick={() => setShowAdvancedFilters((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
+                  {showAdvancedFilters ? 'Ẩn lọc nâng cao' : 'Lọc nâng cao'}
+                  {advancedFilterCount > 0 && (
+                    <span className="rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] leading-none font-semibold text-white">
+                      {advancedFilterCount}
+                    </span>
+                  )}
+                </button>
+                {hasAnyJobFilter && (
+                  <button
+                    type="button"
+                    onClick={resetJobFilters}
+                    className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-blue-600 transition-colors hover:bg-blue-50 hover:text-blue-700"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Đặt lại
+                  </button>
+                )}
+              </div>
+
+              {showAdvancedFilters && (
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2">
+                  {operator && departments.length > 0 && (
+                    <select
+                      aria-label="Lọc theo phòng ban"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                      value={jobDepartmentId}
+                      onChange={(e) => {
+                        setJobDepartmentId(e.target.value);
+                        setJobPage(1);
+                      }}
+                    >
+                      <option value="">Tất cả phòng ban</option>
+                      {departments.map((dept) => (
+                        <option key={dept.id} value={String(dept.id)}>
+                          {dept.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <select
+                    aria-label="Lọc theo địa điểm"
+                    className={
+                      'w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600 ' +
+                      (!operator || departments.length === 0 ? 'col-span-2' : '')
+                    }
+                    value={jobLocation}
+                    onChange={(e) => {
+                      setJobLocation(e.target.value);
+                      setJobPage(1);
+                    }}
+                  >
+                    <option value="">Tất cả địa điểm</option>
+                    {availableLocations.map((loc) => (
+                      <option key={loc} value={loc}>
+                        {loc}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Lọc theo tiến độ tuyển"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    value={jobProgressFilter}
+                    onChange={(e) => {
+                      setJobProgressFilter(e.target.value as JobProgressFilter);
+                      setJobPage(1);
+                    }}
+                  >
+                    <option value="ALL">Tất cả tiến độ</option>
+                    <option value="HAS_APPLICANTS">Có hồ sơ (&gt;0)</option>
+                    <option value="NO_APPLICANTS">Chưa có hồ sơ</option>
+                    <option value="OPEN_QUOTA">Chưa đủ chỉ tiêu</option>
+                    <option value="REACHED_QUOTA">Đã đủ chỉ tiêu</option>
+                    <option value="EXPIRED">Quá hạn nộp</option>
+                  </select>
+                  <select
+                    aria-label="Sắp xếp vị trí tuyển dụng"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    value={jobSort}
+                    onChange={(e) => {
+                      setJobSort(e.target.value as JobSortOption);
+                      setJobPage(1);
+                    }}
+                  >
+                    <option value="NEWEST">Mới nhất</option>
+                    <option value="MOST_APPLICANTS">Nhiều hồ sơ nhất</option>
+                    <option value="DEADLINE_SOON">Sắp hết hạn</option>
+                    <option value="TITLE_ASC">Tên A → Z</option>
+                  </select>
+                </div>
               )}
-            </div>
-            <Pagination page={jobPage} total={jobs.total} pageSize={10} change={setJobPage} />
-          </aside>
+
+              {jobError && (
+                <Alert>
+                  {jobError}
+                  <button className={secondaryClass} onClick={() => setRevision((v) => v + 1)}>
+                    Thử lại
+                  </button>
+                </Alert>
+              )}
+
+              <div
+                role="region"
+                aria-label="Danh sách vị trí tuyển dụng"
+                tabIndex={0}
+                className="min-h-0 space-y-2 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 lg:flex-1 lg:overflow-y-auto lg:pr-1"
+              >
+                {jobLoading ? (
+                  <p role="status" className="py-4 text-center text-sm text-slate-500">
+                    Đang tải vị trí...
+                  </p>
+                ) : displayJobs.length ? (
+                  displayJobs.map((job) => {
+                    const hiredCount = job.hiredCount ?? 0;
+                    const headcount = Math.max(1, job.headcount ?? 1);
+                    const reachedQuota = hiredCount >= headcount;
+                    const expired = job.status === 'OPEN' && isJobDeadlineExpired(job.deadline);
+                    const deadlineLabel = formatDeadlineDate(job.deadline);
+                    const isSelected = selected?.id === job.id;
+                    return (
+                      <button
+                        key={job.id}
+                        type="button"
+                        onClick={() => choose(job)}
+                        aria-pressed={isSelected}
+                        title={job.title}
+                        className={
+                          'block w-full rounded-lg border p-2.5 text-left transition-colors ' +
+                          (isSelected
+                            ? 'border-blue-500 bg-blue-50/80 shadow-sm ring-1 ring-blue-500/20'
+                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50')
+                        }
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="line-clamp-2 text-sm font-semibold leading-snug text-slate-900">
+                            {job.title}
+                          </span>
+                          <span
+                            className={
+                              'mt-0.5 shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ' +
+                              (job.status === 'OPEN'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : 'border-slate-200 bg-slate-100 text-slate-600')
+                            }
+                          >
+                            {job.status === 'OPEN' ? 'Đang mở' : 'Đã đóng'}
+                          </span>
+                        </div>
+                        <span className="mt-1 block truncate text-xs text-slate-500">
+                          {job.departmentName}
+                          {job.location ? ` · ${job.location}` : ''} ·{' '}
+                          <strong className="font-semibold text-slate-700">
+                            {job.applicationCount} hồ sơ
+                          </strong>
+                        </span>
+                        <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                          <span
+                            className={
+                              'rounded-md border px-1.5 py-0.5 ' +
+                              (reachedQuota
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : 'border-blue-200 bg-blue-50 text-blue-700')
+                            }
+                          >
+                            {formatHiringProgress(hiredCount, headcount)}
+                          </span>
+                          {expired ? (
+                            <span className="rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-amber-700">
+                              Quá hạn nộp
+                            </span>
+                          ) : (
+                            deadlineLabel && (
+                              <span className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-slate-600">
+                                Hạn: {deadlineLabel}
+                              </span>
+                            )
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div className="rounded-lg border border-dashed border-slate-200 px-3 py-6 text-center">
+                    <p className="text-sm text-slate-500">Không tìm thấy vị trí phù hợp.</p>
+                    {hasAnyJobFilter && (
+                      <button
+                        type="button"
+                        onClick={resetJobFilters}
+                        className="mt-2 inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Xóa bộ lọc
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+              <Pagination
+                compact
+                page={safeJobPage}
+                total={displayJobTotal}
+                pageSize={10}
+                change={setJobPage}
+              />
+            </aside>
+          )}
           <section className="min-w-0 space-y-4">
+            {sidebarCollapsed && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => setSidebarCollapsed(false)}
+                  aria-label="Mở danh sách vị trí tuyển dụng"
+                  className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100"
+                >
+                  <PanelLeftOpen className="h-4 w-4" />
+                  Mở danh sách vị trí ({displayJobTotal})
+                </button>
+                {selected && (
+                  <p className="truncate text-xs text-slate-600">
+                    Đang xem:{' '}
+                    <strong className="font-semibold text-slate-900">{selected.title}</strong> ·{' '}
+                    {selected.departmentName} · {selected.applicationCount} hồ sơ
+                  </p>
+                )}
+              </div>
+            )}
             {!selected ? (
               <p className="rounded-xl border border-dashed p-12 text-center text-slate-500">
                 Chọn hoặc tạo vị trí tuyển dụng để bắt đầu.
@@ -584,7 +912,7 @@ function RecruitmentBoard() {
                               event.preventDefault();
                               dropCandidate(column.statuses[0]);
                             }}
-                            className="flex min-h-0 min-w-0 flex-col rounded-xl border border-slate-200 bg-slate-100/80 p-3 lg:h-[62vh] lg:overflow-hidden"
+                            className="flex min-h-0 min-w-0 flex-col rounded-xl border border-slate-200 bg-slate-100/80 p-3 lg:h-[68vh] lg:min-h-[480px] lg:overflow-hidden"
                           >
                             <h3
                               className={

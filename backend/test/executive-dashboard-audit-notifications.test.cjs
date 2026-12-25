@@ -44,7 +44,7 @@ test('[SCRUM-32] resolveSensitiveAuditAction nhận diện đúng các thao tác
   assert.equal(resolveSensitiveAuditAction('GET', '/api/jobs'), null);
 });
 
-test('[SCRUM-32] RBAC Guards: AuditLog chỉ SUPERADMIN; Dashboard cho SUPERADMIN/HR/MANAGER; Notifications yêu cầu JWT', () => {
+test('[SCRUM-32] RBAC Guards: AuditLog chỉ SUPERADMIN; Dashboard chỉ SUPERADMIN/HR; Notifications yêu cầu JWT', () => {
   const auditGuards = Reflect.getMetadata('__guards__', AuditLogController) || [];
   assert.ok(auditGuards.includes(JwtAuthGuard));
   assert.ok(auditGuards.includes(RolesGuard));
@@ -56,7 +56,6 @@ test('[SCRUM-32] RBAC Guards: AuditLog chỉ SUPERADMIN; Dashboard cho SUPERADMI
   assert.deepEqual(Reflect.getMetadata(ROLES_KEY, DashboardController), [
     UserRole.SUPERADMIN,
     UserRole.HR,
-    UserRole.MANAGER,
   ]);
 
   const notifGuards = Reflect.getMetadata('__guards__', NotificationsController) || [];

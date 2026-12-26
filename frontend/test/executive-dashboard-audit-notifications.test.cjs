@@ -25,6 +25,8 @@ test('[SCRUM-32] App, Navbar, AdminSettingsPage tích hợp ExecutiveDashboard, 
   assert.match(dashSrc, /Xuất CSV Tuyển dụng/);
   assert.match(dashSrc, /Xuất CSV Đào tạo/);
   assert.match(auditSrc, /Nhật Ký Hệ Thống/);
+  assert.match(auditSrc, /Mở khóa IP/);
+  assert.match(auditSrc, /authApi\.unblockIp/);
   assert.match(bellSrc, /Đọc hết/);
 
   for (const [name, src] of [

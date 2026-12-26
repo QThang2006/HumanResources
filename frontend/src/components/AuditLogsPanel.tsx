@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   FileSearch,
@@ -8,8 +9,20 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  Unlock,
 } from 'lucide-react';
 import { auditLogsApi, type AuditLogEntry } from '../api/audit-logs.api';
+import { authApi } from '../api/auth.api';
+
+function isSecurityBlockAction(action: string): boolean {
+  const upper = action.toUpperCase();
+  return (
+    upper.includes('BRUTE') ||
+    upper.includes('BLOCK') ||
+    upper.includes('LOGIN_FAILED') ||
+    upper.includes('SECURITY')
+  );
+}
 
 function getActionBadgeClass(action: string): string {
   const upper = action.toUpperCase();
@@ -60,6 +73,12 @@ export const AuditLogsPanel: React.FC = () => {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [unblockIpInput, setUnblockIpInput] = useState('');
+  const [unblockingIp, setUnblockingIp] = useState<string | null>(null);
+  const [unblockFeedback, setUnblockFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const fetchLogs = useCallback(async () => {
     setLoading(true);
@@ -95,6 +114,34 @@ export const AuditLogsPanel: React.FC = () => {
     setAppliedSearch(searchTerm.trim());
   };
 
+  const handleUnblockIp = async (targetIp: string) => {
+    const cleanIp = targetIp.trim();
+    if (!cleanIp || unblockingIp) return;
+    setUnblockingIp(cleanIp);
+    setUnblockFeedback(null);
+    try {
+      const res = await authApi.unblockIp(cleanIp);
+      setUnblockFeedback({
+        type: 'success',
+        message: res?.message || `Đã gỡ phong tỏa địa chỉ IP [${cleanIp}].`,
+      });
+      setUnblockIpInput('');
+      void fetchLogs();
+    } catch (err: any) {
+      setUnblockFeedback({
+        type: 'error',
+        message: err?.message || `Không thể mở khóa địa chỉ IP [${cleanIp}].`,
+      });
+    } finally {
+      setUnblockingIp(null);
+    }
+  };
+
+  const handleUnblockSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void handleUnblockIp(unblockIpInput);
+  };
+
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
       <div className="flex flex-col gap-4 border-b border-slate-200 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7">
@@ -120,6 +167,55 @@ export const AuditLogsPanel: React.FC = () => {
           Làm mới
         </button>
       </div>
+
+      {/* Unblock IP Quick Action (SuperAdmin) */}
+      <form
+        onSubmit={handleUnblockSubmit}
+        className="flex flex-col gap-2.5 border-b border-slate-200 bg-white px-5 py-3.5 sm:flex-row sm:items-center sm:px-7"
+      >
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 shrink-0">
+          <Unlock className="h-4 w-4 text-emerald-600" />
+          <span>Mở khóa IP bị phong tỏa:</span>
+        </div>
+        <input
+          type="text"
+          value={unblockIpInput}
+          onChange={(e) => setUnblockIpInput(e.target.value)}
+          placeholder="Nhập địa chỉ IP cần gỡ khóa (VD: 113.161.x.x)..."
+          aria-label="Địa chỉ IP cần mở khóa"
+          className="h-9 flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-600"
+        />
+        <button
+          type="submit"
+          disabled={!unblockIpInput.trim() || unblockingIp !== null}
+          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {unblockingIp === unblockIpInput.trim() && unblockIpInput.trim() ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Unlock className="h-3.5 w-3.5" />
+          )}
+          Mở khóa IP
+        </button>
+      </form>
+
+      {unblockFeedback && (
+        <div
+          role="status"
+          className={`mx-5 mt-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium sm:mx-7 ${
+            unblockFeedback.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-700'
+          }`}
+        >
+          {unblockFeedback.type === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          ) : (
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+          )}
+          <span>{unblockFeedback.message}</span>
+        </div>
+      )}
 
       {/* Filters */}
       <form
@@ -213,7 +309,23 @@ export const AuditLogsPanel: React.FC = () => {
                     {log.targetEmail || '—'}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-600">
-                    {log.actorIp || '—'}
+                    <div className="flex items-center gap-2">
+                      <span>{log.actorIp || '—'}</span>
+                      {log.actorIp &&
+                        log.actorIp !== '127.0.0.1' &&
+                        isSecurityBlockAction(log.action) && (
+                          <button
+                            type="button"
+                            disabled={unblockingIp !== null}
+                            onClick={() => void handleUnblockIp(log.actorIp!)}
+                            title={`Gỡ phong tỏa ngay IP ${log.actorIp}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-sans text-[10px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-50"
+                          >
+                            <Unlock className="h-3 w-3" />
+                            Mở khóa
+                          </button>
+                        )}
+                    </div>
                   </td>
                   <td className="max-w-md truncate px-5 py-3 text-slate-600" title={log.details || ''}>
                     {log.details || '—'}

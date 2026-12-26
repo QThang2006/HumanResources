@@ -224,8 +224,8 @@ export class AuthService {
         await this.securityStateRepository.save(ipHardState);
       }
 
-      // Chỉ gửi cảnh báo sang n8n khi đạt mức nghi vấn thực sự (>= 6 lần trên cùng thiết bị/email hoặc vượt Hard IP Limit)
-      if (clientState.failedAttempts >= 6 || hardIpTriggered) {
+      // Gửi cảnh báo sang n8n WF-01 ngay khi chạm ngưỡng >= 5 lần sai (khớp node IF >= 5) hoặc vượt Hard IP Limit
+      if (clientState.failedAttempts >= 5 || hardIpTriggered) {
         const existingUser = await this.userRepository.findOne({
           where: { email: normalizedEmail },
         });

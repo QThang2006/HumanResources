@@ -148,21 +148,20 @@ test('[SCRUM-10] Cấm tuyệt đối khóa IP nội bộ (127.0.0.1, ::1, local
   }
 });
 
-test('[SCRUM-10] Progressive Delay theo (IP + Device + Email): máy A bị khóa 1 phút, máy B cùng Wi-Fi vẫn đăng nhập Sếp bình thường', async () => {
+test('[SCRUM-10] Progressive Delay theo (IP + Device + Email): máy A sai 5 lần bị khóa & báo n8n WF-01, máy B cùng Wi-Fi vẫn đăng nhập Sếp bình thường', async () => {
   const { service } = await createAuthHarness([
     { email: 'boss@company.com', fullName: 'Giám Đốc', role: UserRole.SUPERADMIN },
   ]);
   const officeWifiIp = '203.0.113.50';
 
   assert.equal(calculateProgressiveLockMinutes(1), 0);
-  assert.equal(calculateProgressiveLockMinutes(3), 0);
-  assert.equal(calculateProgressiveLockMinutes(4), 1);
+  assert.equal(calculateProgressiveLockMinutes(4), 0);
   assert.equal(calculateProgressiveLockMinutes(5), 1);
   assert.equal(calculateProgressiveLockMinutes(6), 5);
   assert.equal(calculateProgressiveLockMinutes(9), 30);
 
-  // Máy A sai 3 lần đầu -> chỉ báo sai mật khẩu (401), chưa khóa
-  for (let i = 1; i <= 3; i++) {
+  // Máy A sai 4 lần đầu -> chỉ báo sai mật khẩu (401), chưa khóa, chưa gọi n8n
+  for (let i = 1; i <= 4; i++) {
     await assert.rejects(
       service.login('boss@company.com', 'wrong', officeWifiIp, 'Chrome', 'device-A-1111'),
       (err) => err.getStatus() === 401,
@@ -170,11 +169,13 @@ test('[SCRUM-10] Progressive Delay theo (IP + Device + Email): máy A bị khóa
   }
   assert.equal(service.alerts.length, 0);
 
-  // Lần thứ 4 trên máy A -> khóa 1 phút (429)
+  // Lần thứ 5 trên máy A -> khóa 1 phút (429) & bắn ngay webhook sang n8n WF-01
   await assert.rejects(
     service.login('boss@company.com', 'wrong', officeWifiIp, 'Chrome', 'device-A-1111'),
     (err) => err.getStatus() === 429 && /1 phút/.test(err.message),
   );
+  assert.equal(service.alerts.length, 1);
+  assert.equal(service.alerts[0].failedAttempts, 5);
 
   // Máy A thử lại ngay cả với mật khẩu ĐÚNG vẫn bị chặn vì đang trong 1 phút khóa
   await assert.rejects(
@@ -194,14 +195,14 @@ test('[SCRUM-10] Progressive Delay theo (IP + Device + Email): máy A bị khóa
   assert.ok(bossLogin.accessToken);
 });
 
-test('[SCRUM-10] Lưu trạng thái vào DB (sống sót sau restart), báo n8n từ lần 6 & reset bộ đếm khi đăng nhập đúng', async () => {
+test('[SCRUM-10] Lưu trạng thái vào DB (sống sót sau restart), báo n8n từ lần 5, nâng bậc 5 phút ở lần 6 & reset bộ đếm khi đăng nhập đúng', async () => {
   const { service, userRepo, jwtService, securityRepo } = await createAuthHarness([
     { email: 'hr@company.com', fullName: 'HR Lead', role: UserRole.HR },
   ]);
   const ip = '203.0.113.77';
   const device = 'device-persist-01';
 
-  // Giả lập đã có 5 lần sai trước đó (vừa hết hạn 1 phút khóa)
+  // Giả lập đã có 5 lần sai trước đó (lần 5 đã bắn n8n WF-01 và vừa hết hạn 1 phút khóa)
   for (let i = 1; i <= 5; i++) {
     await assert.rejects(service.login('hr@company.com', 'wrong', ip, 'UA', device));
     // Tua hết khóa để thử lần tiếp theo
@@ -209,14 +210,16 @@ test('[SCRUM-10] Lưu trạng thái vào DB (sống sót sau restart), báo n8n 
       rec.lockedUntil = new Date(Date.now() - 1000);
     }
   }
+  assert.equal(service.alerts.length, 1);
+  assert.equal(service.alerts[0].failedAttempts, 5);
 
-  // Lần 6 -> khóa 5 phút & bắn cảnh báo sang n8n
+  // Lần 6 -> nâng khóa 5 phút & tiếp tục báo n8n
   await assert.rejects(
     service.login('hr@company.com', 'wrong', ip, 'UA', device),
     (err) => err.getStatus() === 429 && /5 phút/.test(err.message),
   );
-  assert.equal(service.alerts.length, 1);
-  assert.equal(service.alerts[0].failedAttempts, 6);
+  assert.equal(service.alerts.length, 2);
+  assert.equal(service.alerts[1].failedAttempts, 6);
 
   // Mô phỏng restart container hr_backend (khởi tạo AuthService mới hoàn toàn dùng chung DB repo)
   const restartedService = new TestableAuthService(userRepo, jwtService, securityRepo);

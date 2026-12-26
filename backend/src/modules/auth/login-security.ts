@@ -142,14 +142,14 @@ export function buildIpManualScopeKey(ip: string): string {
 
 /**
  * Khóa bậc thang (Progressive Delay) theo cặp (IP + Device + Email):
- * - 1–3 lần sai: 0 phút (chỉ báo sai mật khẩu)
- * - 4–5 lần sai: khóa 1 phút
- * - 6–8 lần sai: khóa 5 phút (+ báo n8n)
- * - >= 9 lần sai: khóa 30 phút (+ báo n8n)
+ * - 1–4 lần sai: 0 phút (chỉ báo sai mật khẩu)
+ * - 5 lần sai: khóa 1 phút (+ bắn cảnh báo n8n WF-01 khớp ngưỡng >= 5)
+ * - 6–8 lần sai: khóa 5 phút (+ bắn cảnh báo n8n WF-01)
+ * - >= 9 lần sai: khóa 30 phút (+ bắn cảnh báo n8n WF-01)
  */
 export function calculateProgressiveLockMinutes(failedAttempts: number): number {
-  if (failedAttempts <= 3) return 0;
-  if (failedAttempts <= 5) return 1;
+  if (failedAttempts <= 4) return 0;
+  if (failedAttempts === 5) return 1;
   if (failedAttempts <= 8) return 5;
   return 30;
 }

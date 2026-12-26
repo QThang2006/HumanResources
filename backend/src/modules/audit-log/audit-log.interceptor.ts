@@ -12,6 +12,7 @@ export function resolveSensitiveAuditAction(method: string, path: string): strin
   const cleanPath = path.split('?')[0];
 
   if (m === 'POST' && /^\/api\/auth\/login\/?$/.test(cleanPath)) return 'AUTH_LOGIN_FAILED';
+  if (m === 'POST' && /^\/api\/auth\/unblock-ip\/?$/.test(cleanPath)) return 'AUTH_IP_UNBLOCKED';
   if (m === 'POST' && /^\/api\/users\/?$/.test(cleanPath)) return 'USER_CREATED';
   if (m === 'PATCH' && /^\/api\/users\/\d+\/role\/?$/.test(cleanPath)) return 'USER_ROLE_UPDATED';
   if (m === 'PATCH' && /^\/api\/users\/\d+\/?$/.test(cleanPath)) return 'USER_UPDATED';
